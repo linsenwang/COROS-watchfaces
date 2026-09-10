@@ -989,7 +989,7 @@ function paintSceneInto(ctx, scene, state){
     if (!vis) ctx.globalAlpha *= state.hiddenAlpha;
     // 预览只应用能落进 config 的效果（颜色/字体/字号…）；旋转与不透明度没有键，
     // 界面也不再提供 —— 保证「预览显示的就是导出后得到的」。
-    // 绝对定位的字形组（时/分/秒的高低位）在放大时要整组重排，和 scene.draw 一致。
+    // 整串（时/分四字 + 中间冒号）在放大时要一起重排，和 scene.draw 一致。
     var gshift = state.glyphGroups ? CW.glyphGroupShift(el, state.glyphGroups, state.styleOverrides) : null;
     if (gshift && (gshift.x || gshift.y)) ctx.translate(gshift.x, gshift.y);
     if (st.color && !st.fontFamily && el.kind !== "progressArc" && el.kind !== "background") {
@@ -1050,6 +1050,41 @@ var GUIDE_COLOR = {
 /** 表盘可视圆：圆心 = 表盘中心，半径 = min(w,h)/2（沿用安全区口径）。 */
 function faceCircle(w, h){
   return { cx: w/2, cy: h/2, r: Math.min(w, h)/2 };
+}
+/**
+ * 整串时间（时/分四字 + 中间冒号）在放大后是否越出圆形可视区 / 表盘。
+ * 越出不会阻止导出（固件照画），但手表上那部分看不见 —— 界面必须提示，让用户自己决定。
+ */
+function timeRunWarning(scene, overrides){
+  scene = scene || S.scene;
+  if (!scene) return null;
+  var groups = CW.fixedGlyphGroups(scene.elements, overrides || S.styleOverrides);
+  var g = groups && groups.timeRun;
+  if (!g) return null;
+  var k = g.scale || 1;
+  var els = scene.elements.filter(function(el){
+    if (el.kind === "timeDigit") return el.partId === "hours" || el.partId === "minutes";
+    if (el.kind === "timeSeparator") return !/complication/i.test(el.id);
+    return false;
+  });
+  if (!els.length) return null;
+  var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  els.forEach(function(el){
+    var sh = CW.glyphGroupShift(el, groups, overrides || S.styleOverrides);
+    var own = (overrides || S.styleOverrides)[el.id];
+    var sc = own && own.scale != null ? Number(own.scale) : k;
+    var bx = el.bounds.x + sh.x, by = el.bounds.y + sh.y;
+    x0 = Math.min(x0, bx); y0 = Math.min(y0, by);
+    x1 = Math.max(x1, bx + el.bounds.w * sc); y1 = Math.max(y1, by + el.bounds.h * sc);
+  });
+  var c = faceCircle(scene.width, scene.height);
+  var outside = [[x0,y0],[x1,y0],[x0,y1],[x1,y1]].some(function(pt){
+    var dx = pt[0] - c.cx, dy = pt[1] - c.cy;
+    return Math.sqrt(dx*dx + dy*dy) > c.r + 0.5 || pt[0] < 0 || pt[1] < 0 || pt[0] > scene.width || pt[1] > scene.height;
+  });
+  if (!outside) return null;
+  return "在 " + k + "× 下已超出圆形可视区（画出来 " + Math.round(x1 - x0) + "×" + Math.round(y1 - y0)
+    + "，圆直径 " + Math.round(c.r * 2) + "）：超出部分在手表上看不见，请缩小字号或把数字挪进圆内";
 }
 /** 在已经按表盘坐标缩放过的 ctx 上，把圆外内容抹掉。 */
 function clipToFaceCircle(ctx, w, h){
@@ -1403,6 +1438,8 @@ function syncStatus(){
       st(labelCN(el), "x "+round(b.x)+" · y "+round(b.y)+" · w "+round(b.w)+" · h "+round(b.h));
     }
     if (S.clampHint) st("约束", "已贴住圆内侧", "warn");
+    var trw = timeRunWarning();
+    if (trw) st("时间串", trw, "warn");
     if (S.edits.length) st("已记录编辑", S.edits.length);
     if (S.syncAll) st("同步到所有分辨率", "开", "ok");
   } else {
@@ -1552,6 +1589,11 @@ function syncProps(){
     if (!c.font.ok) s2.appendChild(ce("p","hint","字体：" + c.font.why));
   }
   wrap.appendChild(s2);
+
+  if (el.kind === "timeDigit" || (el.kind === "timeSeparator" && !/complication/i.test(el.id))){
+    var trw2 = timeRunWarning();
+    if (trw2) s2.appendChild(ce("p","hint warn", trw2));
+  }
 
   /* ---- 显示 ---- */
   var s3 = ce("div","sect"); s3.appendChild(ce("h3",null,"显示"));

@@ -495,7 +495,24 @@ try {
       center: (a.left + b.left + b.w) / 2,
       unscaled: (sc.element(a.id).bounds.x + sc.element(b.id).bounds.x + sc.element(b.id).bounds.w) / 2
     }));
-    return { cells: cells.map((x) => ({ id: x.id.replace("timeDigit:", ""), scale: x.scale, left: +x.left.toFixed(1), right: +(x.left + x.w).toFixed(1) })), pairs };
+    // 整串（含冒号）的中心：放大前后必须一致
+    // 只取四个数字：冒号的位置是"由数字推出来的"，不参与这个中心不变量的判断
+    var runEls = sc.elements.filter(function(e){
+      return e.kind === "timeDigit" && (e.partId === "hours" || e.partId === "minutes");
+    });
+    var rx0 = 1e9, ry0 = 1e9, rx1 = -1e9, ry1 = -1e9, dx0 = 1e9, dy0 = 1e9, dx1 = -1e9, dy1 = -1e9;
+    runEls.forEach(function(e){
+      var sh = CW2.glyphGroupShift(e, groups, ov);
+      var own = ov[e.id]; var s2 = own && own.scale != null ? Number(own.scale) : ((groups.timeRun && groups.timeRun.scale) || 1);
+      rx0 = Math.min(rx0, e.bounds.x); ry0 = Math.min(ry0, e.bounds.y);
+      rx1 = Math.max(rx1, e.bounds.x + e.bounds.w); ry1 = Math.max(ry1, e.bounds.y + e.bounds.h);
+      dx0 = Math.min(dx0, e.bounds.x + sh.x); dy0 = Math.min(dy0, e.bounds.y + sh.y);
+      dx1 = Math.max(dx1, e.bounds.x + sh.x + e.bounds.w * s2); dy1 = Math.max(dy1, e.bounds.y + sh.y + e.bounds.h * s2);
+    });
+    var runCentre = { before: [(rx0 + rx1) / 2, (ry0 + ry1) / 2], after: [(dx0 + dx1) / 2, (dy0 + dy1) / 2] };
+    return { cells: cells.map((x) => ({ id: x.id.replace("timeDigit:", ""), scale: x.scale, left: +x.left.toFixed(1), right: +(x.left + x.w).toFixed(1) })), pairs,
+      runCentre: runCentre,
+      runOk: Math.abs(runCentre.after[0] - runCentre.before[0]) <= 1 && Math.abs(runCentre.after[1] - runCentre.before[1]) <= 1 };
   });
   console.log("      字形格子：" + glyphs.cells.map((c2) => `${c2.id} ×${c2.scale} → ${c2.left}..${c2.right}`).join("  "));
   console.log("      每对：" + glyphs.pairs.map((p) => `${p.part} 格子间距 ${p.cellGap}px 墨迹间距 ${p.inkGap}px 组心 ${p.center}（放大前 ${p.unscaled}）`).join("  |  "));
@@ -504,9 +521,9 @@ try {
   // 字距（letterSpacing）已从界面移除、不再应用，所以间距比上一版小；这一条只要求"仍然分得开"
   check("每对两个数字的墨迹之间仍有空白（放大后仍然读得出来）",
     glyphs.pairs.every((p) => p.inkGap != null && p.inkGap >= 3), JSON.stringify(glyphs.pairs.map((p) => [p.part, p.inkGap])));
-  check("放大是围绕该组原本的中心（组心不动）",
-    glyphs.pairs.every((p) => Math.abs(p.center - p.unscaled) <= 0.5),
-    JSON.stringify(glyphs.pairs.map((p) => [p.part, p.center, p.unscaled])));
+  check("放大是围绕整串原本的中心（时+分+冒号一组；两对各自向外展开）",
+    glyphs.runOk === true && glyphs.pairs.every((p) => p.cellGap >= -0.5),
+    "整串组心 " + JSON.stringify(glyphs.runCentre) + " 每对格子间距 " + JSON.stringify(glyphs.pairs.map((p) => [p.part, p.cellGap])));
   await faceShot("2c-imported-face.png");
 
   /* ================= 3. 与 CorosLink preview.png 的像素对比 =============== */
@@ -689,8 +706,9 @@ try {
     // 但中心/组心必须和预览一致 —— 这里做一次轻量核对（完整核对在 scalebake.mjs）。
     const b800r = rectOf(b800), preB = rectOf(after.cfg.batteryRect);
     const centreOf = (r) => r ? [(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2] : null;
-    check("导出的 800 配置里带上放大烘焙后的数值（1.3×，中心与预览一致）与时间键（2× 组重排）",
-      /^\{/.test(b800 || "") && /^\{/.test(k800 || "") && h800 === "{110,265}"
+    // 整串绕整串中心展开：4×162 的字形 + 38 的冒号 = 686 格宽，首字左移出画布（负坐标是允许的）
+    check("导出的 800 配置里带上放大烘焙后的数值（1.3×，中心与预览一致）与时间键（2× 整串展开）",
+      /^\{/.test(b800 || "") && /^\{/.test(k800 || "") && h800 === "{-18,265}"
         && centreOf(b800r) && centreOf(preB)
         && Math.abs(centreOf(b800r)[0] - centreOf(preB)[0]) < 1e-9
         && Math.abs(centreOf(b800r)[1] - centreOf(preB)[1]) < 1e-9,

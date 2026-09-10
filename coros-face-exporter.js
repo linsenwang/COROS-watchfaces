@@ -904,6 +904,29 @@
           report.baked.push({ tree: dir, elementId: el.id, path: item.path, text: item.text,
                               w: item.w, h: item.h, bytes: png.length });
         }
+        // 分开的时分（timeDigit:*) 放大的时候，时与分之间的冒号（colon_icon）也必须跟着
+        // 放大：它没有自己的键，尺寸就是那张图标的尺寸 —— 不烘的话 2× 数字旁边它还是 1×。
+        if (el.kind === "timeDigit" && cellScale !== 1) {
+          var colonVal = String(scene.config.get("colon_icon") || "").trim();
+          if (colonVal) {
+            var colonPath = dir + "/" + colonVal.replace(/\\/g, "/").replace(/^\.\//, "");
+            var colonEntry2 = byName.get(colonPath);
+            if (colonEntry2) {
+              var cdims = pngDimensions(colonEntry2.bytes);
+              if (cdims.width && cdims.height) {
+                var ccw = Math.round(cdims.width * cellScale), cch = Math.round(cdims.height * cellScale);
+                var ccell = CW.scaleSpriteCell(await bitmapFromBytes(colonEntry2.bytes), ccw, cch);
+                var ccb = await pngBytesFromCanvas(ccell);
+                if (ccb.length) {
+                  replacements.set(colonPath, ccb);
+                  report.baked.push({ tree: dir, elementId: el.id, path: colonPath, text: ":",
+                                      w: ccw, h: cch, bytes: ccb.length, colon: true });
+                }
+              }
+            }
+          }
+        }
+
         // The auto-align time draws ':' from its own icon rather than from a font
         // glyph; bake it too so the exported face stays visually consistent.
         if (el.kind === "autoTime") {

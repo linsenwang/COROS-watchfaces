@@ -278,26 +278,36 @@ try {
         && Math.abs((gotKcal.x1 - gotKcal.x0) - kw) <= 1 && Math.abs((gotKcal.y1 - gotKcal.y0) - kh) <= 1,
       JSON.stringify(gotKcal));
 
-    // 3) 绝对定位字形组：位置按 (组心 - 元素左上角) × (1 - scale) 调整（测试侧独立实现）
-    const gc = before.groups.hours;
+    // 3) 绝对定位字形：整串（时/分四字 + 冒号）绕**整串中心**展开（测试侧独立实现）
+    const gc = before.groups.timeRun;
     const hh = before.poss["timeDigit:hours.high"];
-    const wantX = Math.round(hh.bounds.x + (gc.x - hh.bounds.x) * (1 - 2));
-    const wantY = Math.round(hh.bounds.y + (gc.y - hh.bounds.y) * (1 - 2));
-    const gotPos = posOf(cfgOf(zip, "watchface_800x800/config.txt", hh.key));
     const hl = before.poss["timeDigit:hours.low"];
+    const mc = before.poss["timeDigit:minutes.high"];
+    const wantOf = (p2) => ({ x: Math.round(p2.bounds.x + (gc.x - p2.bounds.x) * (1 - 2)),
+                              y: Math.round(p2.bounds.y + (gc.y - p2.bounds.y) * (1 - 2)) });
+    const gotPos = posOf(cfgOf(zip, "watchface_800x800/config.txt", hh.key));
     const gotLow = posOf(cfgOf(zip, "watchface_800x800/config.txt", hl.key));
-    console.log(`      时十位：${hh.value} → ${JSON.stringify(gotPos)}（期望 ${wantX},${wantY}）；时个位 ${hl.value} → ${JSON.stringify(gotLow)}`);
-    check("高位字形位置按整组重排（组心不动、间距变 2×）",
-      gotPos && gotPos.x === wantX && gotPos.y === wantY
-        && gotLow && (gotLow.x - gotPos.x) === Math.round(origCell800.w * 2),
-      `${JSON.stringify(gotPos)} / ${JSON.stringify(gotLow)} 间距 ${gotLow && gotPos ? gotLow.x - gotPos.x : "?"}`);
-    // 组心不变：两格中心的中点 = 原来的组心
-    const cellW2 = Math.round(origCell800.w * 2), cellH2 = Math.round(origCell800.h * 2);
-    const pairCx = (gotPos.x + cellW2 / 2 + gotLow.x + cellW2 / 2) / 2;
-    const pairCy = (gotPos.y + cellH2 / 2 + gotLow.y + cellH2 / 2) / 2;
-    check("整组中心与放大前一致（±1px）",
-      Math.abs(pairCx - gc.x) <= 1 && Math.abs(pairCy - gc.y) <= 1,
-      `放大后组心 ${pairCx},${pairCy}  放大前 ${gc.x},${gc.y}`);
+    const gotMin = posOf(cfgOf(zip, "watchface_800x800/config.txt", mc.key));
+    console.log(`      时十位：${hh.value} → ${JSON.stringify(gotPos)}（期望 ${JSON.stringify(wantOf(hh))}）；时个位 → ${JSON.stringify(gotLow)}；分十位 → ${JSON.stringify(gotMin)}`);
+    check("整串绕整串中心展开：四个位置都等于独立算出的值（组心不动）",
+      gotPos && JSON.stringify(gotPos) === JSON.stringify(wantOf(hh))
+        && JSON.stringify(gotLow) === JSON.stringify(wantOf(hl))
+        && JSON.stringify(gotMin) === JSON.stringify(wantOf(mc)),
+      `${JSON.stringify(gotPos)} vs ${JSON.stringify(wantOf(hh))}`);
+    const cellW2 = Math.round(origCell800.w * 2);
+    // 对内的间距 = 2×格子宽；时分之间那一段（冒号位置）= 2×原来的空隙
+    const origGap = mc.bounds.x - (hl.bounds.x + hl.bounds.w);
+    check("间距随整串等比放大：对内 = 2×格子宽，时分之间 = 2×原空隙（冒号有位置）",
+      (gotLow.x - gotPos.x) === cellW2 && (gotMin.x - gotLow.x) === cellW2 + 2 * origGap
+        && (before.poss["timeDigit:minutes.low"] ? (posOf(cfgOf(zip, "watchface_800x800/config.txt", before.poss["timeDigit:minutes.low"].key)).x - gotMin.x) === cellW2 : true),
+      `对内 ${gotLow.x - gotPos.x} / ${before.poss["timeDigit:minutes.low"] ? posOf(cfgOf(zip, "watchface_800x800/config.txt", before.poss["timeDigit:minutes.low"].key)).x - gotMin.x : "?"}（格子 ${cellW2}），时分之间 ${gotMin.x - gotLow.x}（原空隙 ${origGap} → 2× ${2 * origGap}）`);
+    // 冒号：位置由数字推出（不进 config），但尺寸必须跟着烘大
+    const colonMade = pngSize(zipEntries(zip).get("watchface_800x800/icon/time_colon.png"));
+    const colonOrig = pngSize(zipEntries(LOWER).get("watchface_800x800/icon/time_colon.png"));
+    console.log(`      冒号图标：${colonOrig.w}×${colonOrig.h} → ${colonMade.w}×${colonMade.h}（期望 ×2）`);
+    check("冒号图标跟着整串一起放大（否则 2× 数字旁边看不见它）",
+      colonMade.w === Math.round(colonOrig.w * 2) && colonMade.h === Math.round(colonOrig.h * 2),
+      `${colonOrig.w}×${colonOrig.h} → ${colonMade.w}×${colonMade.h}`);
 
     // 4) 控件槽：12 组自身键清空、共用原点保留
     const slotKeys = ["control_step_rect", "control_step_font", "control_step_icon", "control_step_icon_pos",

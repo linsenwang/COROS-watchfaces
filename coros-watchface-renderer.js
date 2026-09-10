@@ -762,25 +762,42 @@
    * Returns {partId: {x, y}} group centres, or null when nothing is scaled.
    */
   function scaledGlyphGroups(elements, styleOverrides) {
-    var groups = null;
+    // 分组口径：**整串**一组。时分四个字形 + 它们中间的冒号一起绕"整串中心"展开，
+    // 而不是每对各绕各的 —— 否则时分之间的空隙会按 (scale-1)×间隙 塌掉（2× 时直接重叠，
+    // 冒号也被数字压住）。秒（如果存在）自成一组，因为它不在这一串里。
+    function runKey(el) {
+      if (el.kind === "timeSeparator") return /complication/i.test(el.id) ? null : "timeRun";
+      if (el.kind === "timeDigit") {
+        return (el.partId === "hours" || el.partId === "minutes") ? "timeRun" : ("part:" + el.partId);
+      }
+      return null;
+    }
+    var scaled = {}, groupScale = {};
     for (var i = 0; i < elements.length; i++) {
       var el = elements[i];
-      if (el.kind !== "timeDigit" || !el.partId) continue;
+      var key = runKey(el);
+      if (!key) continue;
       var st = styleOverrides[el.id] || {};
       if (st.scale == null || Math.abs(st.scale - 1) < 1e-6) continue;
-      if (!groups) groups = {};
-      if (groups[el.partId]) continue;
+      scaled[key] = true;
+      // 组里放大倍数：冒号自己没有 scale，要继承整串的倍数（位置与尺寸都跟着）
+      if (groupScale[key] == null) groupScale[key] = Number(st.scale);
+    }
+    var groups = null;
+    Object.keys(scaled).forEach(function (key) {
       var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, n = 0;
       for (var j = 0; j < elements.length; j++) {
         var other = elements[j];
-        if (other.kind !== "timeDigit" || other.partId !== el.partId) continue;
+        if (runKey(other) !== key) continue;
         var b = other.bounds;
         minX = Math.min(minX, b.x); minY = Math.min(minY, b.y);
         maxX = Math.max(maxX, b.x + b.w); maxY = Math.max(maxY, b.y + b.h);
         n++;
       }
-      if (n) groups[el.partId] = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
-    }
+      if (!n) return;
+      if (!groups) groups = {};
+      groups[key] = { x: (minX + maxX) / 2, y: (minY + maxY) / 2, scale: groupScale[key] || 1 };
+    });
     return groups;
   }
 
@@ -803,11 +820,18 @@
    */
   function glyphGroupShift(el, groups, styleOverrides) {
     var none = { x: 0, y: 0 };
-    if (!groups || !el || !el.partId) return none;
-    var g = groups[el.partId];
-    if (!g || !el.bounds) return none;
+    if (!groups || !el || !el.bounds) return none;
+    // 时分中间的冒号：位置在它自己的 draw 里按"画出来的"时分字形算（和导出的推导一致），
+    // 所以不参与整体平移（整串包围盒里仍然算它一份）。
+    if (el.kind === "timeSeparator" && !/complication/i.test(el.id)) return none;
+    var key = el.kind === "timeSeparator"
+      ? (/complication/i.test(el.id) ? null : "timeRun")
+      : (el.kind === "timeDigit" ? ((el.partId === "hours" || el.partId === "minutes") ? "timeRun" : ("part:" + el.partId)) : null);
+    if (!key) return none;
+    var g = groups[key];
+    if (!g) return none;
     var raw = (styleOverrides || {})[el.id] || {};
-    var s = raw.scale == null ? 1 : Number(raw.scale);
+    var s = raw.scale == null ? (g.scale == null ? 1 : Number(g.scale)) : Number(raw.scale);
     if (!isFinite(s) || Math.abs(s - 1) < 1e-6) return none;
     var k = 1 - s;
     // 取整：导出写回 config 的 {x,y} 是整数（formatPos 会 round），预览必须落在同一
@@ -835,6 +859,7 @@
       scene: this
     };
     var groups = scaledGlyphGroups(this.elements, state.styleOverrides);
+    state.glyphGroups = groups;        // 元素自己的 draw 也要能拿到（例如冒号要跟着整串放大）
     if (opts.backdrop != null) {
       ctx.save();
       if (typeof opts.backdrop === "string") {
@@ -858,11 +883,10 @@
       if (!visible && !state.showHidden) continue;
       ctx.save();
       if (!visible) ctx.globalAlpha *= state.hiddenAlpha;
-      var group = groups && el.partId ? groups[el.partId] : null;
-      if (group) {
-        // 整组一起放大：格子中心按 scale 从组心往外推，字形再绕自己的格心放大。
+      if (groups) {
+        // 整串一起放大：位置从整串中心往外推，字形再绕自己的格心放大。
         var shift = glyphGroupShift(el, groups, state.styleOverrides);
-        ctx.translate(shift.x, shift.y);
+        if (shift.x || shift.y) ctx.translate(shift.x, shift.y);
       }
       el.draw(ctx, state);
       ctx.restore();
@@ -1461,7 +1485,10 @@
                 label: "Time separator",
                 kind: "timeSeparator",
                 image: colonImage,
-                bounds: { x: cx - colonSize.width / 2, y: cy - colonSize.height / 2, w: colonSize.width, h: colonSize.height },
+                // 取整：整串放大时位置是"整数位移 + 基准位置"，导出的 config 也是整数，
+                // 基准取整后预览与导出的冒号才会落在同一像素上。
+                bounds: { x: Math.round(cx - colonSize.width / 2), y: Math.round(cy - colonSize.height / 2),
+                          w: colonSize.width, h: colonSize.height },
                 posKeys: [],
                 rectKeys: [],
                 fontKey: null,
@@ -1471,8 +1498,40 @@
                 resizable: false,
                 valueSource: { kind: "static", text: ":" },
                 style: {},
-                draw: function (ctx) {
-                  ctx.drawImage(this.image, this.bounds.x, this.bounds.y, this.bounds.w, this.bounds.h);
+                draw: function (ctx, state) {
+                  // 冒号属于整串：位置 = "画出来的" 时个位右缘 与 分十位左缘 的中点，
+                  // 尺寸 = 自身格子×整串倍数。导出的包里由烘焙过的 colon_icon 承担同样的
+                  // 尺寸、并由 config 里（已经是整串展开后的）位置推出同一个中点，所以两条
+                  // 路径落到同一像素。
+                  var ov = (state && state.styleOverrides) || {};
+                  var groups = state && state.glyphGroups;
+                  var b = this.bounds;
+                  var st = state ? styleOf(state, this) : {};
+                  var grp = groups ? groups["timeRun"] : null;
+                  var k = st.scale == null ? ((grp && grp.scale) || 1) : Number(st.scale);
+                  if (!isFinite(k) || k <= 0) k = 1;
+                  var pick = function (part, slot) {
+                    return state && state.scene ? state.scene.elements.filter(function (e) {
+                      return e.kind === "timeDigit" && e.partId === part && e.slot === slot;
+                    })[0] : null;
+                  };
+                  var hl = pick("hours", "low"), mh = pick("minutes", "high");
+                  if (hl && mh && groups) {
+                    var drawn = function (el) {
+                      var sh = glyphGroupShift(el, groups, ov);
+                      var own = ov[el.id] || {};
+                      var kk = own.scale == null ? ((grp && grp.scale) || 1) : Number(own.scale);
+                      if (!isFinite(kk) || kk <= 0) kk = 1;
+                      return { x: el.bounds.x + sh.x, y: el.bounds.y + sh.y, w: el.bounds.w * kk, h: el.bounds.h * kk };
+                    };
+                    var a = drawn(hl), m = drawn(mh);
+                    var w = b.w * k, h = b.h * k;
+                    var cx = (a.x + a.w + m.x) / 2;
+                    var cy = ((a.y + a.h / 2) + (m.y + m.h / 2)) / 2;
+                    ctx.drawImage(this.image, Math.round(cx - w / 2), Math.round(cy - h / 2), w, h);
+                    return;
+                  }
+                  ctx.drawImage(this.image, b.x, b.y, b.w * k, b.h * k);
                 }
               });
             }
