@@ -22,6 +22,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { installWatchdog } from "./watchdog.mjs";
+import { pageZipGate } from "./zipgate.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..", "..");
@@ -580,6 +581,31 @@ try {
   check("四棵树都被处理到（240/260/280/800 都在校验表里，且没有整类元素缺失）",
     verify.trees.length === 4 && verify.trees.every((t) => t.missingAfter.length === 0),
     verify.trees.map((t) => `${t.dir}:${t.els.length}元素/缺${t.missingAfter.length}`).join(", "));
+
+  /* ---- 门禁：只读导出包（config.txt + PNG）重渲染，不带任何设计侧状态 ---- */
+  const zipPath0 = (() => {
+    const hit = fs.readdirSync(OUT).filter((f) => f.endsWith(".zip"));
+    const fresh = hit.map((f) => path.join(OUT, f)).filter((p) => fs.statSync(p).mtimeMs >= tStart);
+    return fresh[0] || null;
+  })();
+  if (zipPath0) {
+    const gate = await page.evaluate(pageZipGate, { zipB64: fs.readFileSync(zipPath0).toString("base64") });
+    gate.trees.forEach((t) => console.log(`      ${t.dir}: format=${JSON.stringify(t.config.format)} time_hour_high_font=${JSON.stringify(t.config.hourHighFont)} time_hour_high_pos=${JSON.stringify(t.config.hourHighPos)} IoU=${t.iou != null ? t.iou.toFixed(4) : "?"}`));
+    check("**门禁**：只看导出包（不传 styleOverrides/字体/缩放/可见性）逐树 IoU ≥ 0.97",
+      gate.trees.length === 4 && gate.trees.every((t) => t.iou != null && t.iou >= 0.97),
+      gate.trees.map((t) => `${t.dir}=${t.iou != null ? t.iou.toFixed(4) : "?"}`).join(", "));
+    check("**门禁**：四棵树都真的切到分开的时分（watchface_time_format=0 + time_hour_*_font/_pos 非空）",
+      gate.trees.every((t) => t.config.format === "0" && (t.config.hourHighFont || "").trim() !== "" && /^\{/.test(t.config.hourHighPos || "")),
+      gate.trees.map((t) => `${t.dir}:${JSON.stringify(t.config.format)}/${JSON.stringify(t.config.hourHighFont)}`).join("  "));
+    check("**门禁**：四棵树都建出了 timeDigit:hours.high / minutes.high（固件侧真的会画分开的时分）",
+      gate.trees.every((t) => (t.elements || []).indexOf("timeDigit:hours.high") >= 0 && (t.elements || []).indexOf("timeDigit:minutes.high") >= 0),
+      gate.trees.map((t) => `${t.dir}:${(t.elements || []).length} 个元素`).join("  "));
+    check("**门禁**：240 树也翻到了 format=0（上一版这里还是 1，设计在 240 上等于没生效）",
+      gate.trees.filter((t) => t.dir === "watchface_240x240").every((t) => t.config.format === "0"),
+      JSON.stringify(gate.trees.filter((t) => t.dir === "watchface_240x240").map((t) => t.config)));
+  } else {
+    check("**门禁**：只看导出包逐树 IoU ≥ 0.97", false, "导出包没落盘，门禁没跑");
+  }
   await shot("2c-import-export-verify.png");
   await page.evaluate(() => document.getElementById("exportModal").classList.remove("on"));
 

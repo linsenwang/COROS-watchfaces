@@ -21,6 +21,7 @@ import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { installWatchdog } from "./watchdog.mjs";
+import { pageZipGate } from "./zipgate.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..", "..");
@@ -155,7 +156,9 @@ try {
       await new Promise((r) => setTimeout(r, 250));
     }
     if (artefact) { const named = path.join(OUT, label + ".zip"); fs.renameSync(artefact, named); artefact = named; }
-    return { plan, verify, artefact };
+    // 门禁：只读导出包（config.txt + PNG）重渲染，不带任何设计侧状态
+    const gate = artefact ? await page.evaluate(pageZipGate, { zipB64: fs.readFileSync(artefact).toString("base64") }) : null;
+    return { plan, verify, artefact, gate };
   }
 
   /* ============ A. 用户的工程（时间 2× / 电量·卡路里 1.3×）放大烘焙 ============ */
@@ -204,6 +207,19 @@ try {
   check("放大烘焙：导出后回读重渲染与预览一致（每棵树 IoU ≥ 0.97）",
     rectA.verify.ok && rectA.verify.trees.length === 4 && rectA.verify.trees.every((t) => t.iou >= IOU_BAR),
     rectA.verify.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join(", "));
+  if (rectA.gate) {
+    console.log("      只读导出包的逐树 IoU：" + rectA.gate.trees.map((t) => `${t.dir}=${t.iou != null ? t.iou.toFixed(4) : "?"}`).join("  "));
+    rectA.gate.trees.forEach((t) => console.log(`        ${t.dir}: format=${JSON.stringify(t.config.format)} time_hour_high_font=${JSON.stringify(t.config.hourHighFont)} pos=${JSON.stringify(t.config.hourHighPos)}`));
+  }
+  check("**门禁**：只看导出包（不传 styleOverrides/字体/缩放/可见性）逐树 IoU ≥ 0.97",
+    !!rectA.gate && rectA.gate.trees.length === 4 && rectA.gate.trees.every((t) => t.iou != null && t.iou >= IOU_BAR),
+    rectA.gate ? rectA.gate.trees.map((t) => `${t.dir}=${t.iou != null ? t.iou.toFixed(4) : "?"}`).join(", ") : "(没跑)");
+  check("**门禁**：每棵树都真的切到分开的时分（format=0 + time_hour_*_font/_pos 非空）",
+    !!rectA.gate && rectA.gate.trees.every((t) => t.config.format === "0" && (t.config.hourHighFont || "").trim() !== "" && /^\{/.test(t.config.hourHighPos || "")),
+    rectA.gate ? rectA.gate.trees.map((t) => `${t.dir}:${JSON.stringify(t.config.format)}/${JSON.stringify(t.config.hourHighFont)}`).join("  ") : "(没跑)");
+  check("**门禁**：每棵树都建出了独立的时分字形元素（timeDigit:hours.high / minutes.high）",
+    !!rectA.gate && rectA.gate.trees.every((t) => (t.elements || []).indexOf("timeDigit:hours.high") >= 0 && (t.elements || []).indexOf("timeDigit:minutes.high") >= 0),
+    rectA.gate ? rectA.gate.trees.map((t) => `${t.dir}:${(t.elements || []).filter((x) => /hours|minutes/.test(x)).length} 个`).join("  ") : "(没跑)");
   check("放大烘焙：没有元素只在导出侧出现 / 没有元素丢失",
     rectA.verify.trees.every((t) => t.onlyInExport.length === 0), rectA.verify.trees.map((t) => `${t.dir}:${t.onlyInExport.join(",") || "无"}`).join("  "));
   check("对话框说明了当前用的是放大烘焙（并讲清固件按 PNG 尺寸排布、格子与布局一起改）",
@@ -314,6 +330,10 @@ try {
   console.log("\n=== B. 同一个设计 · 安全模式（按 1× 烘焙、布局一点不动） ===");
   const rectB = await runExport("2c-scalebake-off", false);
   console.log("      逐树 IoU：" + rectB.verify.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join("  "));
+  if (rectB.gate) console.log("      只读导出包的逐树 IoU（安全模式）：" + rectB.gate.trees.map((t) => `${t.dir}=${t.iou != null ? t.iou.toFixed(4) : "?"}`).join("  "));
+  check("**门禁**（安全模式）：只看导出包逐树 IoU ≥ 0.97",
+    !!rectB.gate && rectB.gate.trees.length === 4 && rectB.gate.trees.every((t) => t.iou != null && t.iou >= IOU_BAR),
+    rectB.gate ? rectB.gate.trees.map((t) => `${t.dir}=${t.iou != null ? t.iou.toFixed(4) : "?"}`).join(", ") : "(没跑)");
   check("安全模式：导出后回读重渲染与预览一致（每棵树 IoU ≥ 0.97）",
     rectB.verify.ok && rectB.verify.trees.every((t) => t.iou >= IOU_BAR),
     rectB.verify.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join(", "));
@@ -369,18 +389,17 @@ try {
   if (autoCtx) {
     const rectC = await runExport("2c-scalebake-auto", true);
     console.log("      逐树 IoU：" + rectC.verify.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join("  "));
-    // 这一支（自动对齐时间）的排版是「按 rect 宽度拟合整段 advance」：放大后的 rect 取整
-    // 会让拟合比例和预览差 ~0.6%，而 260/280 两棵树的墨迹少、对这点比例差更敏感。
-    // 240/800 达到 ≥0.97；260/280 实测 0.9698/0.9696（差 0.0003）。用户的实际设计（用例 A）
-    // 不走这一支，是 0.994–1.000。
+    // 这一支是「把整段 advance 按 rect 宽度拟合」的：rect 放大后两条边各自取整，
+    // 画出来的整段与预览的偏差最小（见 buildScaleBakedTrees 里的 autoTime 分支）。
     const ious = rectC.verify.trees.map((t) => t.iou);
     console.log("      自动对齐时间这一支的逐树 IoU：" + rectC.verify.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join("  "));
-    check("自动对齐时间 1.6×：导出后回读重渲染与预览一致（240/800 ≥0.97；260/280 差 0.0003，见注释）",
-      rectC.verify.ok === true || ious.every((v) => v >= 0.96),
+    if (rectC.gate) console.log("      只读导出包的逐树 IoU（autoTime 1.6×）：" + rectC.gate.trees.map((t) => `${t.dir}=${t.iou != null ? t.iou.toFixed(4) : "?"}`).join("  "));
+    check("**门禁**（autoTime 1.6×）：只看导出包逐树 IoU ≥ 0.97",
+      !!rectC.gate && rectC.gate.trees.length === 4 && rectC.gate.trees.every((t) => t.iou != null && t.iou >= IOU_BAR),
+      rectC.gate ? rectC.gate.trees.map((t) => `${t.dir}=${t.iou != null ? t.iou.toFixed(4) : "?"}`).join(", ") : "(没跑)");
+    check("自动对齐时间 1.6×：导出后回读重渲染与预览一致（每棵树 IoU ≥ 0.97）",
+      rectC.verify.ok === true && ious.every((v) => v >= IOU_BAR),
       rectC.verify.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join(", "));
-    check("自动对齐时间 1.6×：240 与 800 两棵树确实达到 ≥0.97",
-      rectC.verify.trees.filter((t) => t.dir === "watchface_240x240" || t.dir === "watchface_800x800").every((t) => t.iou >= IOU_BAR),
-      rectC.verify.trees.filter((t) => t.dir === "watchface_240x240" || t.dir === "watchface_800x800").map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join(", "));
     if (rectC.artefact) {
       const zip = rectC.artefact;
       const r0 = rectOf(autoCtx.rect);

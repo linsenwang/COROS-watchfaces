@@ -2854,7 +2854,8 @@ function planCorosLinkImport(proj){
   var applied = [], previewOnly = [], ignored = [];
   var W = (d.artwork && d.artwork.width) || 800;
   applied.push("sourceTemplateId " + (proj.sourceTemplateId || "?") + " / 名称「" + (proj.name || "?") + "」");
-  if (d.separateAutoTime) applied.push("separateAutoTime：把水平对齐时间折回 time_hour_* / time_minute_* 四个位置键 + colon_icon");
+  if (d.separateAutoTime) applied.push("separateAutoTime：把水平对齐时间折回 time_hour_* / time_minute_* 四个位置键 + colon_icon"
+    + "（每棵树各自折回：用该树自己的 autoalign rect / 字体格子 / 冒号图标，并把 watchface_time_format 翻成 0）");
   var mc = Object.keys(d.metricChanges || {}).filter(function(k){ return d.metricChanges[k]; });
   mc.forEach(function(k){
     var m = CW.FIXED_METRICS.filter(function(x){ return x.id === k; })[0];
@@ -2956,9 +2957,54 @@ async function runCorosLinkImport(){
   }
 }
 
+/**
+ * 把某棵树的「自动对齐时间」折成四个绝对定位于格键 + watchface_time_format=0。
+ * 用该树自己的 autoalign rect / 字形格子 / 冒号图标算，调用前 S.scene 必须指向这棵树。
+ * 返回说明用的摘要（dialog / 测试都会读）。
+ */
+function foldSeparateTime(dir){
+  var keys = S.scene.config;
+  var auto = CW.parseConfigRect(keys.get("autoalign_time_rect"));
+  if (!auto) return null;
+  var res = resFor(dir);
+  var fnameRaw = String(keys.get("autoalign_time_font") || "");
+  var fname = fnameRaw.replace(/\\/g, "/");
+  var folder = res ? res.spriteFolders.filter(function(f){ return f.folder === fname; })[0] : null;
+  var sample = folder && folder.files[0];
+  if (!sample) return null;
+  var colonValue = String(keys.get("autoalign_time_colon_icon") || "");
+  var colon = iconExists(dir, colonValue) ? colonValue : "";
+  var colonW = 0;
+  if (colon) {
+    var ic = treeIcons(dir).filter(function(i){ return i.path === dir + "/" + colon.replace(/\\/g, "/"); })[0];
+    colonW = ic ? ic.width : 0;
+  }
+  var total = sample.width * 4 + colonW;
+  var x = Math.round((auto.x0 + auto.x1 - total) / 2);
+  var y = Math.round((auto.y0 + auto.y1 - sample.height) / 2);
+  var values = {
+    watchface_time_format: "0",
+    time_hour_high_pos: "{" + x + "," + y + "}",
+    time_hour_high_font: fnameRaw,
+    time_hour_low_pos: "{" + (x + sample.width) + "," + y + "}",
+    time_hour_low_font: fnameRaw,
+    time_minute_high_pos: "{" + (x + sample.width * 2 + colonW) + "," + y + "}",
+    time_minute_high_font: fnameRaw,
+    time_minute_low_pos: "{" + (x + sample.width * 3 + colonW) + "," + y + "}",
+    time_minute_low_font: fnameRaw
+  };
+  // 和 CorosLink 的 buildSeparateTimeOverrides 一致：只写词条与位置，不去动 *_font_color
+  // （颜色由它自己的键决定，本来为空就还是默认色）。
+  if (colon) values.colon_icon = colon;
+  CW.setConfigValues(S.scene, values);
+  S.configByTree[dir] = S.scene.configText;
+  delete S.sceneCache[dir];                 // 这一棵树的元素集合变了，缓存作废
+  return { dir: dir, origin: { x: x, y: y }, glyph: { w: sample.width, h: sample.height },
+           colon: colonW, font: fnameRaw, rect: auto };
+}
+
 /** 真正落地。全部改动都在一次 pushUndo 之下。 */
-async function applyCorosLinkImport(proj){
-  var d = proj.design || {};
+async function applyCorosLinkImport(proj){  var d = proj.design || {};
   var planInfo = planCorosLinkImport(proj);
   var counts = { applied: planInfo.applied.length, preview: planInfo.previewOnly.length, ignored: planInfo.ignored.length };
   pushUndo();
@@ -2968,42 +3014,22 @@ async function applyCorosLinkImport(proj){
   if (master && master.dir !== S.tree) await switchTree(master.dir);
   var idsBeforeMaster = S.scene.elements.map(function(e){ return e.id; });   // 用来认出新加的元素
 
-  // 2) separateAutoTime：折回四个位置键
+  // 2) separateAutoTime：把「固件在 autoalign_time_rect 里排一段自动对齐时间」折成四个
+  //    绝对定位的字形键，并把 watchface_time_format 翻成 0。**每一棵树都要做**：每棵树
+  //    有自己的 autoalign rect / 字体格子 / 冒号图标，只在主分辨率折的话，其它树
+  //    format 还是 1、time_hour_* 还是空的，固件在那几棵树上仍会画老的自动对齐时间
+  //    （设计等于没生效）。
   if (d.separateAutoTime) {
-    var keys = S.scene.config;
-    var auto = CW.parseConfigRect(keys.get("autoalign_time_rect"));
-    var fname = String(keys.get("autoalign_time_font") || "").replace(/\\/g, "/");
-    var folder = resFor(S.tree) ? resFor(S.tree).spriteFolders.filter(function(f){ return f.folder === fname; })[0] : null;
-    var sample = folder && folder.files[0];
-    if (auto && sample) {
-      var colonValue = String(keys.get("autoalign_time_colon_icon") || "");
-      var colon = iconExists(S.tree, colonValue) ? colonValue : "";
-      var colonW = 0;
-      if (colon) {
-        var ic = treeIcons(S.tree).filter(function(i){ return i.path === S.tree + "/" + colon.replace(/\\/g,"/"); })[0];
-        colonW = ic ? ic.width : 0;
-      }
-      var total = sample.width * 4 + colonW;
-      var x = Math.round((auto.x0 + auto.x1 - total) / 2);
-      var y = Math.round((auto.y0 + auto.y1 - sample.height) / 2);
-      var values = {
-        watchface_time_format: "0",
-        time_hour_high_pos: "{" + x + "," + y + "}",
-        time_hour_high_font: String(keys.get("autoalign_time_font") || ""),
-        time_hour_low_pos: "{" + (x + sample.width) + "," + y + "}",
-        time_hour_low_font: String(keys.get("autoalign_time_font") || ""),
-        time_minute_high_pos: "{" + (x + sample.width * 2 + colonW) + "," + y + "}",
-        time_minute_high_font: String(keys.get("autoalign_time_font") || ""),
-        time_minute_low_pos: "{" + (x + sample.width * 3 + colonW) + "," + y + "}",
-        time_minute_low_font: String(keys.get("autoalign_time_font") || "")
-      };
-      values.time_hour_high_font_color = ""; values.time_hour_low_font_color = "";
-      values.time_minute_high_font_color = ""; values.time_minute_low_font_color = "";
-      if (colon) values.colon_icon = colon;
-      CW.setConfigValues(S.scene, values);
-      S.configByTree[S.tree] = S.scene.configText;
-      await rebuildCurrentTree();
+    var masterDir = S.tree;
+    var folded = [];
+    for (var fi = 0; fi < S.pkg.resolutions.length; fi++) {
+      var fdir = S.pkg.resolutions[fi].dir;
+      if (fdir !== S.tree) await ensureScene(fdir);
+      var info = foldSeparateTime(fdir);
+      if (info) folded.push(info);
     }
+    await ensureScene(masterDir, true);      // 回到主分辨率，后面的步骤都在它上面做
+    S.foldReport = folded;
   }
 
   // 3) metricChanges：把模板留空的数值按 CorosLink 的中心比例加上（用添加机制）
@@ -3247,8 +3273,17 @@ async function buildScaleBakedTrees(scenes){
       if ((el.rectKeys || []).length){
         // W/H 放大、中心不动（固件在 rect 里居中，格子变大 + rect 变大才对齐）
         var cx = b.x + b.w / 2, cy = b.y + b.h / 2;
-        var w = scaledRectSpan(b.w, sc, cx), h = scaledRectSpan(b.h, sc, cy);
-        var nx = Math.round(cx - w / 2), ny = Math.round(cy - h / 2);
+        var w, h, nx, ny;
+        if (el.kind === "autoTime") {
+          // 自动对齐时间这一支是「把整段 advance 按 rect 宽度拟合」的：两条边各自取整
+          // 时画出来的整段与预览偏差最小（尺寸可以不是偶数、中心也可以是 x.5）。
+          var ax0 = Math.round(cx - (b.w * sc) / 2), ax1 = Math.round(cx + (b.w * sc) / 2);
+          var ay0 = Math.round(cy - (b.h * sc) / 2), ay1 = Math.round(cy + (b.h * sc) / 2);
+          nx = ax0; ny = ay0; w = Math.max(1, ax1 - ax0); h = Math.max(1, ay1 - ay0);
+        } else {
+          w = scaledRectSpan(b.w, sc, cx); h = scaledRectSpan(b.h, sc, cy);
+          nx = Math.round(cx - w / 2); ny = Math.round(cy - h / 2);
+        }
         CW.setElementBounds(scene, el.id, { x:nx, y:ny, w:w, h:h });
         touched++;
       }
@@ -3522,7 +3557,9 @@ function renderExportDialog(){
     });
     out.push('</table>');
     out.push('<div class="sub" style="margin-top:6px">最大元素偏差 = 每个元素墨迹外框四个边的最大差值（表盘像素）。'
-      + '校验用的是同一个绘制函数：一侧是「可导出子集」的预览（字体烘焙、颜色、几何、显隐），另一侧是导出包原样渲染。'
+      + '校验用的是同一个绘制函数：一侧是「可导出子集」的预览（字体烘焙、颜色、几何、显隐），'
+      + '另一侧是<b>导出包原样渲染 —— 不传任何设计侧状态</b>（字体/缩放/可见性都不传），也就是手表拿到的 '
+      + '<code>config.txt</code> + PNG 自己渲染出来的样子。门禁 = 这个 IoU ≥ 0.97。'
       + (ctx.projectionDropped && ctx.projectionDropped.length
           ? '以下预览专用效果不在口径内（它们本来就不导出）：' + esc(ctx.projectionDropped.join('、')) + '。'
           : '当前设计没有需要排除的预览专用效果。') + '</div>');
