@@ -1010,6 +1010,15 @@ try {
       `选框 ${JSON.stringify(g)} / 画出来(裁到画布) ${JSON.stringify(w)}`);
 
     // 拖动：整串一起拖 → 每件画出来的矩形都走 (40,20)；只拖一个字 → 它自己的画面也走 (40,20)
+    // 前面的小节会打开导出对话框并且不关；弹窗罩在画布上会吃掉鼠标事件（实测就是它，
+    // 不是产品问题：探针里同样的拖动 Δ=(40,21) 正常）。这里先清干净再拖。
+    await page.evaluate(() => {
+      ["exportModal", "addModal", "helpModal", "bgModal", "importModal"].forEach((id) => {
+        const el = document.getElementById(id); if (el) el.classList.remove("on");
+      });
+      const t = document.getElementById("toast"); if (t) t.classList.remove("on");
+    });
+    await new Promise((r) => setTimeout(r, 200));
     const dragBy = async (ids, dx, dy) => {
       const from = await page.evaluate((x) => {
         const S = window.CorosFaceStudio.state;
@@ -1022,9 +1031,26 @@ try {
       const zoom = await page.evaluate(() => window.CorosFaceStudio.state.zoom);
       const p0 = { x: fr.left + from.x * zoom, y: fr.top + from.y * zoom };
       const p1 = { x: p0.x + dx * zoom, y: p0.y + dy * zoom };
+      // 抓取点必须先验：谁挡着/落在画布外，都要说得出原因（否则只会得到一个 Δ=(0,0)）
+      const hit = await page.evaluate((pt) => {
+        const el = document.elementFromPoint(pt.x, pt.y);
+        const chain = [];
+        for (let e = el; e; e = e.parentElement) chain.push(e.id ? "#" + e.id : e.tagName);
+        return { top: chain[0], chain: chain.slice(0, 5), inFace: !!(el && document.getElementById("face").contains(el)),
+                 topPE: el ? getComputedStyle(el).pointerEvents : null,
+                 ons: Array.from(document.querySelectorAll(".on")).map((e) => e.id || e.className).slice(0, 6) };
+      }, p0);
+      check("拖动前：抓取点落在画布上，没被浮层挡住",
+        hit.inFace, `elementFromPoint=${hit.top} 链=${hit.chain.join(">")} pointerEvents=${hit.topPE} .on=${JSON.stringify(hit.ons)}`);
       await page.keyboard.down("Alt");                       // ⌥ = 绕开吸附
       await page.mouse.move(p0.x, p0.y);
       await page.mouse.down();
+      const dragMode = await page.evaluate(() => {
+        const d = window.CorosFaceStudio.state.drag;
+        return d ? { mode: d.mode, ids: (d.ids || []).length } : null;
+      });
+      check("按下后进入拖动（不是框选）", !!dragMode && dragMode.mode === "move" && dragMode.ids === ids.length,
+        "S.drag=" + JSON.stringify(dragMode) + "（move=抓到元素；marquee=点空了）");
       await page.mouse.move((p0.x + p1.x) / 2, (p0.y + p1.y) / 2, { steps: 8 });
       await page.mouse.move(p1.x, p1.y, { steps: 8 });
       await page.mouse.up();

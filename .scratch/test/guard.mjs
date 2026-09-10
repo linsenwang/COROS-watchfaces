@@ -43,9 +43,12 @@ function snapshot(dir) {
   let names = [];
   try { names = fs.readdirSync(dir); } catch (e) { return out; }
   names.forEach((n) => {
+    // .DS_Store / ._* 是 Finder 自己的元数据，跟"有没有文件漏出来"无关；比大小，
+    // 不看 mtime（Finder 一碰就会改 mtime，那是噪声；覆盖写会改大小，照样抓得到）。
+    if (n === ".DS_Store" || n.indexOf("._") === 0) return;
     try {
       const st = fs.statSync(path.join(dir, n));
-      out[n] = st.isDirectory() ? "dir" : st.size + ":" + st.mtimeMs;
+      out[n] = st.isDirectory() ? "dir" : String(st.size);
     } catch (e) { /* 忽略 */ }
   });
   return out;
@@ -58,6 +61,10 @@ function diffSnapshot(before, after) {
 
 const before = {};
 outsideDirs.forEach((d) => { before[d] = snapshot(d); });
+// 空掉钉住的下载目录：这样"下载确实发生了"是可判定的（同名同大小覆盖看不出变化）
+try {
+  fs.readdirSync(DOWNLOADS).filter((f) => /\.zip$/.test(f)).forEach((f) => fs.unlinkSync(path.join(DOWNLOADS, f)));
+} catch (e) { /* 目录不存在就忽略 */ }
 const downloadsBefore = snapshot(DOWNLOADS);
 
 const wd = installWatchdog(300, "guard.mjs");
@@ -96,7 +103,8 @@ outsideDirs.forEach((d) => { after[d] = snapshot(d); });
 const downloadsAfter = snapshot(DOWNLOADS);
 
 // 1) 导出确实发生了（下载落到了仓库内的钉住目录）
-const newDownloads = Object.keys(downloadsAfter).filter((k) => !(k in downloadsBefore));
+// 下载可能覆盖同名文件（只改 mtime），所以"新增"与"变新"都算下载发生了
+const newDownloads = Object.keys(downloadsAfter).filter((k) => !(k in downloadsBefore) || downloadsBefore[k] !== downloadsAfter[k]);
 check(SELFTEST ? "（负对照）导出确实落到了仓库内的下载目录" : "导出确实发生了：下载落到仓库内 out/downloads",
   newDownloads.length > 0, "新增：" + (newDownloads.join("、") || "无"));
 
