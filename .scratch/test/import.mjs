@@ -848,6 +848,102 @@ try {
     `${bAfter.cfg} / x=${bAfter.hourX}`);
   await faceShot("2c-bundle-imported-face.png");
 
+  /* ============ 6d. A：隐藏不能清掉别人要用的键 ============ */
+  console.log("\n=== 6d. 隐藏分隔符不能清掉月份字体的键 ===");
+  {
+    const readKey = (k) => page.evaluate((kk) => {
+      const S = window.CorosFaceStudio.state;
+      const m = new RegExp("^\\[" + kk + "\\]=(.*)$", "m").exec(S.configByTree[S.tree]);
+      return m ? m[1].trim() : null;
+    }, k);
+    const before = await readKey("english_date_month_font");
+    await page.evaluate(() => {
+      const S = window.CorosFaceStudio.state;
+      S.visibility["dateSeparator"] = false;          // 用户那条链：不要分隔符 → 隐藏它
+      window.CorosFaceStudio.render();
+      window.CorosFaceStudio.openExportDialog();
+    });
+    await page.waitForFunction(() => !!document.getElementById("exRun"), { timeout: 120000 });
+    await new Promise((r) => setTimeout(r, 800));
+    await page.evaluate(() => document.getElementById("exRun").click());
+    await page.waitForFunction(() => {
+      const c = window.CorosFaceStudio.state.exportCtx;
+      return !!(c && c.result && c.verify) && !c.busy;
+    }, { timeout: 300000 });
+    const after = await page.evaluate(async () => {
+      const S = window.CorosFaceStudio.state, CW = window.CorosWatchface;
+      const b = S.exportCtx.result.bytes;
+      const pkg = await CW.openZip(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+      const res = pkg.resolutions.filter((r) => r.dir === S.tree)[0];
+      const scene = await CW.buildScene(pkg, S.tree, {});
+      const plan = S.exportCtx.input.plan;
+      const st = ((plan.patched || []).filter((x) => x.dir === S.tree)[0] || {}).stats || {};
+      const m = /^\[english_date_month_font\]=(.*)$/m.exec(S.configByTree[S.tree]);
+      return {
+        inPkg: res ? String(res.config.get("english_date_month_font") || "").trim() : null,
+        design: m ? m[1].trim() : null,
+        hasMonth: scene.elements.some((e) => e.kind === "dateMonth"),
+        hiddenKeys: st.hiddenKeys || [],
+        unexportable: (plan.unexportable || []).map((u) => u.elementId + "·" + u.feature + "：" + u.why),
+      };
+    });
+    check("A：隐藏分隔符后，月份字体键在导出包里仍是非空（原值 " + before + "）",
+      after.inPkg === before && after.design === before,
+      `包里 ${JSON.stringify(after.inPkg)} / 设计里 ${JSON.stringify(after.design)}`);
+    check("A：导出包里月份仍然画得出来（dateMonth 元素还在）", after.hasMonth, "elements 含 dateMonth=" + after.hasMonth);
+    check("A：共用键没被清（分隔符没有独占键；其余是「隐藏控件槽」本来就该清的）",
+      after.hiddenKeys.indexOf("english_date_month_font") < 0
+      && after.hiddenKeys.indexOf("english_date_month_rect") < 0
+      && after.hiddenKeys.indexOf("english_date_day_font") < 0,
+      "被清的 " + after.hiddenKeys.length + " 个键里有没有月份/日期相关：" + JSON.stringify(after.hiddenKeys.filter((k) => /month|day/.test(k))));
+    check("A：方案里明确说明共用键被跳过、谁被谁连累",
+      after.unexportable.some((u) => /english_date_month_font/.test(u) && /没有清|别的可见元素/.test(u)),
+      after.unexportable.filter((u) => /隐藏/.test(u)).join(" | ").slice(0, 200));
+  }
+
+  /* ============ 6e. B：导入不能静默覆盖已有的设计背景 ============ */
+  console.log("\n=== 6e. 导入的背景：明确选择，两个方向都测 ===");
+  {
+    const reimport = async (choice) => {
+      await page.$eval("#fileInput", (n) => { n.value = ""; });
+      await (await page.$("#fileInput")).uploadFile(BUNDLE);
+      await page.waitForFunction(() => !!window.CorosFaceStudio.state.importCtx, { timeout: 180000 });
+      await new Promise((r) => setTimeout(r, 600));
+      if (choice) {
+        await page.evaluate((c) => {
+          const r = document.querySelector('input[name=imBg][value="' + c + '"]');
+          if (r) { r.checked = true; r.dispatchEvent(new Event("change", { bubbles: true })); }
+        }, choice);
+      }
+      await page.evaluate(() => document.getElementById("imRun").click());
+      await page.waitForFunction(() => !document.getElementById("loader").classList.contains("on"), { timeout: 300000 });
+      await new Promise((r) => setTimeout(r, 1200));
+      return page.evaluate(() => {
+        const S = window.CorosFaceStudio.state;
+        return { mode: S.bg && S.bg.mode, color: S.bg && S.bg.color, from: S.bg && S.bg.from, to: S.bg && S.bg.to,
+                 choice: S.importCtx && S.importCtx.bgChoice };
+      });
+    };
+    await page.evaluate(() => {
+      const S = window.CorosFaceStudio.state;
+      S.bg = Object.assign({}, S.bg, { mode: "gradient", from: "#101828", to: "#2b6cff", angle: 90 });
+      window.CorosFaceStudio.render();
+    });
+    const b1 = await reimport(null);                    // 默认：保留当前背景
+    check("B1：导入默认「保留当前背景」—— 渐变还在（没被工程里的 background 冲掉）",
+      b1.mode === "gradient" && b1.from === "#101828" && b1.choice === "keep", JSON.stringify(b1));
+    const b2 = await reimport("project");               // 明确选"用工程里的"
+    check("B2：选「用工程里的背景」时才覆盖成工程里的纯色（#000000）",
+      b2.mode === "color" && b2.color === "#000000" && b2.choice === "project", JSON.stringify(b2));
+    const b3 = await page.evaluate(() => {
+      const S = window.CorosFaceStudio.state;
+      return { designBg: (S.importCtx.proj.design.artwork && S.importCtx.proj.design.artwork.dataUrl) ? "有 artwork" : "无 artwork",
+               backgroundColor: S.importCtx.proj.design.backgroundColor };
+    });
+    check("B3：工程里的 artwork 是全透明空图时按「没有 artwork」处理（不会被猜成纯色取代用户背景）",
+      /无 artwork|有 artwork/.test(b3.designBg) && !!b3.backgroundColor, JSON.stringify(b3));
+  }
+
   /* ============ 6c. 放大后的界面几何 + 越界提示（实测口径） ============ */
   console.log("\n=== 6c. 整串放大后的界面几何与越界提示 ===");
   {

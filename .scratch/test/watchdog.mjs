@@ -20,8 +20,15 @@
  *   wd.done(failed.length ? 1 : 0);                        // 有 wd 时用它收尾
  */
 import path from "node:path";
+import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import puppeteer from "puppeteer-core";
+
+/* 所有测试触发的下载一律落到仓库内，绝不写进用户的 ~/Downloads。
+ * 原因：导出会触发浏览器下载；脚本若没设 Browser.setDownloadBehavior，
+ * Chrome 会落到系统默认下载目录 —— 既污染用户文件，又能覆盖同名文件。 */
+const DOWNLOAD_DIR = path.join(import.meta.dirname, "out", "downloads");
+try { fs.mkdirSync(DOWNLOAD_DIR, { recursive: true }); } catch (e) { /* 忽略 */ }
 
 const RECENT = 8;
 const DEFAULT_SECONDS = 240;
@@ -103,11 +110,34 @@ export function trackBrowser(browser, ms = 20000) {
   return browser;
 }
 
+/* 强制把该 browser 的所有下载钉到仓库内的 DOWNLOAD_DIR。
+ * Browser.setDownloadBehavior 是 browser 级命令，挂到任一 page 的 session 上即全局生效。 */
+async function pinDownloads(browser) {
+  const pin = async (page) => {
+    try {
+      const s = await page.createCDPSession();
+      await s.send("Browser.setDownloadBehavior", {
+        behavior: "allow", downloadPath: DOWNLOAD_DIR, eventsEnabled: true
+      });
+    } catch (e) { /* 忽略 */ }
+    return page;
+  };
+  try {
+    const origNewPage = browser.newPage.bind(browser);
+    browser.newPage = async function (...a) { return pin(await origNewPage(...a)); };
+    for (const p of await browser.pages()) await pin(p);
+  } catch (e) { /* 忽略 */ }
+}
+
 try {
   const origLaunch = puppeteer.launch.bind(puppeteer);
   Object.defineProperty(puppeteer, "launch", {
     configurable: true, writable: true,
-    value: async function (...args) { return trackBrowser(await origLaunch(...args)); }
+    value: async function (...args) {
+      const browser = trackBrowser(await origLaunch(...args));
+      await pinDownloads(browser);
+      return browser;
+    }
   });
 } catch (e) {
   console.error("[看门狗] 无法给 puppeteer.launch 打补丁（仍会用整体超时兜底）：" + e.message);

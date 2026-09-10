@@ -508,6 +508,17 @@
       /* 3. visibility */
       (scene ? scene.elements : []).forEach(function (el) {
         if (input.visibility[el.id] !== false) return;
+        // 别人（可见的）也在用的键一律不清：清了会让那个元素在手表上画不出来。
+        // 日期分隔符就是典型：它自己没有键，借的是月份字体的键，清掉月份就没了。
+        var others = {};
+        (scene ? scene.elements : []).forEach(function (other) {
+          if (other.id === el.id) return;
+          if (input.visibility[other.id] === false) return;              // 一起被隐藏的不算
+          if (other.defaultVisible === false && input.visibility[other.id] !== true) return;
+          [].concat(other.posKeys || [], other.rectKeys || [], other.fontKey ? [other.fontKey] : [],
+                    other.colorKeys || [], other.visibleKey ? [other.visibleKey] : [])
+            .forEach(function (k) { if (k) others[k] = (others[k] || 0) + 1; });
+        });
         var own = [].concat(el.posKeys || [], el.rectKeys || [], el.fontKey ? [el.fontKey] : []);
         if (el.visibleKey && el.visibleKey !== el.fontKey) own.push(el.visibleKey);
         var extra = [];
@@ -519,10 +530,28 @@
             });
           });
         }
-        var keys = own.concat(extra).filter(function (k, i, a) { return a.indexOf(k) === i; });
+        var wanted = own.concat(extra).filter(function (k, i, a) { return a.indexOf(k) === i; });
+        var shared = wanted.filter(function (k) { return others[k]; });
+        var keys = wanted.filter(function (k) { return !others[k]; });
+        if (shared.length) {
+          unexportable.push({ elementId: el.id, kind: el.kind, feature: "隐藏",
+            why: "这些键还有别的可见元素在用，清掉会让它们在手表上画不出来，所以没有清："
+              + shared.join("、") + "（谁在用：" + shared.map(function (k) {
+                  var who = [];
+                  (scene ? scene.elements : []).forEach(function (o2) {
+                    if (o2.id === el.id) return;
+                    if (input.visibility[o2.id] === false) return;
+                    if ([].concat(o2.posKeys || [], o2.rectKeys || [], o2.fontKey ? [o2.fontKey] : [],
+                        o2.colorKeys || [], o2.visibleKey ? [o2.visibleKey] : []).indexOf(k) >= 0) who.push(o2.id);
+                  });
+                  return k + " ← " + (who.join("/") || "?");
+                }).join("；") + "）" });
+        }
         if (!keys.length) {
           unexportable.push({ elementId: el.id, kind: el.kind, feature: "隐藏",
-            why: "该元素没有可清空的 config 键（由固件绘制）" });
+            why: wanted.length
+              ? "该元素没有独占的 config 键（隐藏它不需要清任何键）"
+              : "该元素没有可清空的 config 键（由固件绘制）" });
           return;
         }
         var blanked = 0;
@@ -1061,6 +1090,36 @@
     } };
   }
 
+  /**
+   * 带 1px 空间容差的逐像素一致率：某个像素只要在 ±1px 邻域里能找到差 ≤ tol 的对应像素，
+   * 就算它一致。换字体/烘焙后的字形边缘会因为重采样差半个像素，这种噪声不该判失败；
+   * 结构性错误（元素挪位、少画东西、整块颜色不对）在 1px 邻域里照样找不到对应像素。
+   */
+  function matchRatioTol(a, b, tol, radius) {
+    var w = Math.min(a.width, b.width), h = Math.min(a.height, b.height);
+    var da = a.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+    var db = b.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+    var r = radius == null ? 1 : radius;
+    var same = 0;
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        var p = (y * w + x) * 4, ok = false;
+        for (var dy = -r; dy <= r && !ok; dy++) {
+          var yy = y + dy; if (yy < 0 || yy >= h) continue;
+          for (var dx = -r; dx <= r; dx++) {
+            var xx = x + dx; if (xx < 0 || xx >= w) continue;
+            var q = (yy * w + xx) * 4;
+            var d = Math.max(Math.abs(da[p] - db[q]), Math.abs(da[p + 1] - db[q + 1]),
+                             Math.abs(da[p + 2] - db[q + 2]), Math.abs(da[p + 3] - db[q + 3]));
+            if (d <= tol) { ok = true; break; }
+          }
+        }
+        if (ok) same++;
+      }
+    }
+    return { same: same, total: w * h, ratio: w * h ? same / (w * h) : 1 };
+  }
+
   function iouOf(a, b) {
     var both = 0, onlyA = 0, onlyB = 0;
     var n = Math.min(a.length, b.length);
@@ -1142,6 +1201,9 @@
       var match1 = matchRatioOf(beforeCanvas, canvas, 1);
       // 容差 8/255：真正的回归（位置/字号/内容错了）一定远超这个量级。
       var match8 = matchRatioOf(beforeCanvas, canvas, 8);
+      // 判据用的是"带 1px 空间容差"的那份（见 matchRatioTol）：只对边缘噪声放宽，
+      // 不放宽结构性差异 —— 所以旧的 match8 仍然保留在报告里作参考。
+      var matchTol = matchRatioTol(beforeCanvas, canvas, 8, 1);
       // 诊断用差异图：R = 形状（alpha）差异，G = 颜色差异，都是 ×6 放大 —— 一眼能分出
       // "形状不一样"还是"只有颜色不一样"。
       var diff = diffCanvasOf(beforeCanvas, canvas);
@@ -1177,6 +1239,51 @@
       });
       var missing = [];
       els.forEach(function (e) { if (e.before && !e.after) missing.push(e.id); });
+
+      /* 结构性核对：预览里画得出来的元素，它在导出包里该有的键是不是都非空。
+         与像素比对互补 —— 两边"一致地错"（例如清空了月份字体的键，预览与包都没月份）
+         像素那条会满分，手表上却什么都画不出来。 */
+      var missingKeys = [];
+      var designScene = input.scenes && input.scenes[dir];
+      var refScene = input.refScenes && input.refScenes[dir];   // 原始模板那一份（无设计改动）
+      if (designScene) {
+        var designCfg = designScene.config;
+        var keysOf = function (el) {
+          return [].concat(el.posKeys || [], el.rectKeys || [], el.fontKey ? [el.fontKey] : [],
+            (el.valueSource && el.valueSource.kind === "configAsset" && el.visibleKey) ? [el.visibleKey] : []);
+        };
+        var nonEmpty = function (cfg, k) { var v = cfg.get(k); return v != null && String(v).trim() !== ""; };
+        // 基准 = 原始模板里"本来该画得出来"的元素（原始模板的键非空）∪ 设计里画得出来的元素。
+        // 用原始模板当基准，才能发现"源包/设计本身已经把键清空了、于是两边一起错"的情况。
+        var candidates = [];
+        var seen = {};
+        (refScene ? refScene.elements : []).forEach(function (el) {
+          if (input.visibility[el.id] === false) return;                    // 用户隐藏了：不要求
+          var ref = keysOf(el).filter(function (k) { return nonEmpty(refScene.config, k); });
+          if (!ref.length) return;                                          // 原始模板里也没有：不是"本该有"
+          seen[el.id] = 1;
+          candidates.push({ el: el, need: ref });
+        });
+        designScene.elements.forEach(function (el) {
+          if (seen[el.id]) return;
+          if (input.visibility[el.id] === false) return;
+          if (el.defaultVisible === false && input.visibility[el.id] !== true) return;
+          var need = keysOf(el);
+          if (need.length) candidates.push({ el: el, need: need });
+        });
+        candidates.forEach(function (cand) {
+          var el = cand.el;
+          // 设计里把这个元素的键全清空了 = 有意移除，不要求（避免误报）
+          var aliveInDesign = cand.need.some(function (k) { return nonEmpty(designCfg, k); });
+          if (!aliveInDesign) return;
+          cand.need.forEach(function (k) {
+            if (nonEmpty(scene.config, k)) return;
+            missingKeys.push({ elementId: el.id, kind: el.kind, key: k,
+              what: (el.fontKey === k ? "字体" : /_rect$/.test(k) ? "矩形" : /_pos$/.test(k) ? "位置" : "贴图"),
+              inDesign: nonEmpty(designCfg, k) });
+          });
+        });
+      }
       // 判据（口径与之前完全一致，只是显式列出来）：alpha 掩码 IoU ≥ gate.iou；
       // 有设计背景时逐像素一致率（±8/255）≥ gate.match8。
       var needMatch = !!input.paintBackground;
@@ -1184,20 +1291,31 @@
         { key: "iou", label: "掩码 IoU", value: cmp.iou, threshold: VERIFY_GATE.iou,
           pass: cmp.iou >= VERIFY_GATE.iou,
           note: "墨迹的位置/形状必须一致" },
-        { key: "match8", label: "逐像素一致率（±8/255）", value: match8.ratio, threshold: VERIFY_GATE.match8,
-          pass: !needMatch || match8.ratio >= VERIFY_GATE.match8,
+        { key: "match8", label: "逐像素一致率（±8/255，允许 1px 空间容差）", value: matchTol.ratio,
+          threshold: VERIFY_GATE.match8,
+          pass: !needMatch || matchTol.ratio >= VERIFY_GATE.match8,
           required: needMatch,
           note: needMatch
-            ? "有设计背景：alpha 掩码会退化成“整张表都是墨”，这时只有逐像素才灵敏"
-            : "无设计背景：alpha 掩码已经够灵敏，本条只作参考、不参与判定" }
+            ? "有设计背景：alpha 掩码会退化成“整张表都是墨”，这时只有逐像素才灵敏；1px 容差只为字形边缘的重采样噪声放宽"
+            : "无设计背景：alpha 掩码已经够灵敏，本条只作参考、不参与判定" },
+        { key: "structure", label: "必需键完整性", value: missingKeys.length, threshold: 0,
+          pass: missingKeys.length === 0, required: true,
+          text: missingKeys.length
+            ? missingKeys.length + " 个元素缺必需键（" + missingKeys.slice(0, 3).map(function (m) {
+                return m.elementId + " 缺 " + m.key + "（" + m.what + "）"; }).join("、")
+              + (missingKeys.length > 3 ? " 等" : "") + "）"
+            : "全部非空",
+          note: "预览里画得出来的元素，它在导出配置里的位置/矩形/字体/贴图键都必须非空，否则手表上画不出来" }
       ];
       var pass = crit.every(function (c) { return c.pass; });
       if (!pass) out.ok = false;
       var failed = crit.filter(function (c) { return !c.pass; });
       var okc = crit.filter(function (c) { return c.pass; });
+      var fmtVal = function (c) { return c.text || (c.key === "structure" ? (c.value ? c.value + " 个元素缺必需键" : "全部非空") : pct(c.value)); };
+      var fmtTh = function (c) { return c.key === "structure" ? "" : " < 阈值 " + pct(c.threshold); };
       var verdict = pass ? "通过"
-        : "未通过：" + failed.map(function (c) { return c.label + " " + pct(c.value) + " < 阈值 " + pct(c.threshold); }).join("；")
-          + (okc.length ? "（已通过：" + okc.map(function (c) { return c.label + " " + pct(c.value); }).join("、") + "）" : "");
+        : "未通过：" + failed.map(function (c) { return c.label + " " + fmtVal(c) + fmtTh(c); }).join("；")
+          + (okc.length ? "（已通过：" + okc.map(function (c) { return c.label + " " + fmtVal(c); }).join("、") + "）" : "");
       out.trees.push({
         dir: dir, iou: cmp.iou, both: cmp.both, onlyBefore: cmp.onlyOracle, onlyAfter: cmp.onlyRender,
         match: match.ratio, match1: match1.ratio, match8: match8.ratio, worstPixel: match8.worst,
@@ -1206,6 +1324,7 @@
         worstElement: worstEl ? { id: worstEl.id, kind: worstEl.kind, delta: worstEl.delta } : null,
         missingAfter: missing,
         elements: els, pass: pass, criteria: crit, failedKeys: failed.map(function (c) { return c.key; }),
+        matchTol: matchTol.ratio, matchTolRadius: 1, missingKeys: missingKeys,
         verdict: verdict, needMatch: needMatch, size: [canvas.width, canvas.height],
         diffStats: diff.stats
       });
@@ -1227,7 +1346,9 @@
           byKey[k] = byKey[k] || { dirs: [], worst: null };
           byKey[k].dirs.push(t.dir);
           var c = t.criteria.filter(function (x) { return x.key === k; })[0];
-          if (c && (byKey[k].worst === null || c.value < byKey[k].worst)) byKey[k].worst = c.value;
+          if (c && (byKey[k].worst === null || (k === "structure" ? c.value > byKey[k].worst : c.value < byKey[k].worst))) {
+            byKey[k].worst = c.value;
+          }
         });
       });
       out.failedCriteria = Object.keys(byKey).map(function (k) {
@@ -1236,7 +1357,9 @@
                  label: (bad[0].criteria.filter(function (x) { return x.key === k; })[0] || {}).label || k };
       });
       out.summary = "✘ 未通过校验：" + out.failedCriteria.map(function (f) {
-        return f.dirs.length + " 棵树的" + f.label + "低于阈值（最差 " + pct(f.worst) + " < " + pct(f.threshold) + "）";
+        return f.key === "structure"
+          ? f.dirs.length + " 棵树的" + f.label + "不完整（最差 " + f.worst + " 个元素缺必需键）"
+          : f.dirs.length + " 棵树的" + f.label + "低于阈值（最差 " + pct(f.worst) + " < " + pct(f.threshold) + "）";
       }).join("；") + "。没栽在的判据：" + (out.trees[0] && out.trees[0].criteria.filter(function (c) {
         return out.trees.every(function (t) { return t.criteria.filter(function (x) { return x.key === c.key; })[0].pass; });
       }).map(function (c) { return c.label + "（最低 " + pct(Math.min.apply(null, out.trees.map(function (t) {

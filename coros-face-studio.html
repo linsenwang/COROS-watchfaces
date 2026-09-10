@@ -3563,8 +3563,10 @@ function planCorosLinkImport(proj){
     });
   });
   if (Object.keys(d.layerColors || {}).length) applied.push("layerColors：" + Object.keys(d.layerColors).join("、") + " → 对应的 *_font_color 键");
-  if (d.artwork && d.artwork.dataUrl) applied.push("artwork：作为「背景图片」导入（可导出 —— 导出时按每棵树的尺寸渲染成 background.png）");
-  if (d.backgroundColor) applied.push("backgroundColor " + d.backgroundColor + "：作为「纯色背景」导入（可导出）");
+  if (d.artwork && d.artwork.dataUrl) applied.push("artwork：作为「背景图片」导入（可导出 —— 导出时按每棵树的尺寸渲染成 background.png）"
+    + "；如果它是全透明空图，就当作「没有 artwork」，不会替你猜成一个纯色（导入时会说明）");
+  if (d.backgroundColor) applied.push("backgroundColor " + d.backgroundColor + "：作为「纯色背景」导入（可导出）"
+    + "（只有选「用工程里的背景」时才会覆盖当前背景）");
   var op = Object.keys(d.layerOpacities || {}).filter(function(k){ return Math.abs((d.layerOpacities[k]||1) - 1) > 1e-6; });
   op.forEach(function(k){ ignored.push("layerOpacities." + k + " = " + d.layerOpacities[k]
     + "：不透明度没有 config 键，导出不到手表上，界面也不提供这个控件 —— 已忽略（不再影响预览）"); });
@@ -3622,10 +3624,29 @@ function renderImportDialog(){
     + 'layoutOffsets 是作者空间（' + p.masterWidth + 'px）里的偏移，因此先在主分辨率应用，再按比例同步到 240/260/280；'
     + 'metricChanges 用渲染器表里的中心比例放置；separateAutoTime 折回四个位置键。'
     + '工程里的 artwork 会作为预览底图，但它不在压缩包里，导出时不会带出去。</div>');
+  var hasProjBg = !!((d.artwork && d.artwork.dataUrl) || d.backgroundColor);
+  var curBg = (S.bg && S.bg.mode && S.bg.mode !== "none") ? S.bg.mode : "none";
+  var defaultBg = (hasProjBg && curBg === "none") ? "project" : "keep";
+  out.push('<h3>背景</h3>');
+  out.push('<div class="sub" style="margin-bottom:4px">' + (hasProjBg
+    ? '工程里有背景（artwork / backgroundColor）。当前设计的背景：<b>' + esc(curBg === "none" ? "无" : curBg) + '</b>。'
+    : '工程里没有可用背景（artwork 为空图、也没有 backgroundColor）。当前设计的背景：<b>' + esc(curBg === "none" ? "无" : curBg) + '</b>。')
+    + '</div>');
+  out.push('<label style="display:block;margin:2px 0"><input type="radio" name="imBg" value="keep"'
+    + (defaultBg === "keep" ? " checked" : "") + '> <b>保留当前背景</b>（不动我已经设好的纯色/渐变/图片）</label>');
+  out.push('<label style="display:block;margin:2px 0"><input type="radio" name="imBg" value="project"'
+    + (defaultBg === "project" ? " checked" : "") + (hasProjBg ? "" : " disabled") + '> <b>用工程里的背景</b>'
+    + (hasProjBg ? '' : '（工程里没有）') + '</label>');
+  S.importCtx = S.importCtx || {};
+  S.importCtx.bgChoice = defaultBg;
+
   $("#importCard").innerHTML = '<div id="importBody">' + out.join("") + '</div>'
     + '<div id="importActions"><button class="btn primary" id="imRun">导入</button>'
     + '<button class="btn" id="imClose">取消</button></div>';
   $("#imClose").onclick = function(){ $("#importModal").classList.remove("on"); };
+  Array.prototype.forEach.call($("#importCard").querySelectorAll('input[name=imBg]'), function(r){
+    r.onchange = function(){ if (r.checked && S.importCtx) S.importCtx.bgChoice = r.value; };
+  });
   $("#imRun").onclick = function(){ runCorosLinkImport(); };
 }
 
@@ -3831,19 +3852,29 @@ async function applyCorosLinkImport(proj){  var d = proj.design || {};
   // 7) 背景：artwork 导入成「背景图片」、backgroundColor 导入成「纯色背景」——两者都
   //    是可导出的（导出时按每棵树的尺寸渲染成 background.png），不是纯预览效果。
   var artworkUsable = d.artwork && d.artwork.dataUrl ? await artworkHasPixels(d.artwork.dataUrl) : false;
-  if (artworkUsable) {
-    S.bg = Object.assign({}, S.bg, { mode:"image", image:d.artwork.dataUrl, name:"CorosLink artwork" });
-    S.artwork = d.artwork.dataUrl;
-    S.backdrop = "artwork";
-    $("#backdrop").value = "artwork";
-    loadArtwork();          // 底图是异步加载的，不调用的话预览里永远是深灰占位
-    loadBgImage();
-  } else if (d.backgroundColor) {
-    if (d.artwork && d.artwork.dataUrl) toast("工程里的 artwork 是一张全透明空图，已忽略；背景用 backgroundColor " + d.backgroundColor, 6000);
-    S.bg = Object.assign({}, S.bg, { mode:"color", color:String(d.backgroundColor) });
-    var hexBg = String(d.backgroundColor).toLowerCase();
-    S.backdrop = hexBg === "#000000" ? "black" : hexBg === "#ffffff" ? "white" : "custom";
-    S.backdropColor = hexBg;
+  var bgChoice = (S.importCtx && S.importCtx.bgChoice) || "keep";
+  if (d.artwork && d.artwork.dataUrl && !artworkUsable) {
+    console.log("[导入] artwork 是全透明空图 → 当作没有 artwork（不猜成纯色）");
+  }
+  if (bgChoice === "project") {
+    if (artworkUsable) {
+      S.bg = Object.assign({}, S.bg, { mode:"image", image:d.artwork.dataUrl, name:"CorosLink artwork" });
+      S.artwork = d.artwork.dataUrl;
+      S.backdrop = "artwork";
+      $("#backdrop").value = "artwork";
+      loadArtwork();        // 底图是异步加载的，不调用的话预览里永远是深灰占位
+      loadBgImage();
+    } else if (d.backgroundColor) {
+      if (d.artwork && d.artwork.dataUrl) toast("工程里的 artwork 是全透明空图，已忽略（不猜成纯色）；背景用工程里的 backgroundColor " + d.backgroundColor, 6000);
+      S.bg = Object.assign({}, S.bg, { mode:"color", color:String(d.backgroundColor) });
+      var hexBg = String(d.backgroundColor).toLowerCase();
+      S.backdrop = hexBg === "#000000" ? "black" : hexBg === "#ffffff" ? "white" : "custom";
+      S.backdropColor = hexBg;
+    } else {
+      toast("工程里没有可用背景（artwork 为空图、也没有 backgroundColor），当前背景保持不变", 5000);
+    }
+  } else {
+    console.log("[导入] 背景：按你的选择保留当前背景（工程里的 artwork/backgroundColor 没有应用）");
   }
 
   // 8) 把主分辨率里新加出来的元素 id 也记上（界面的「新增」标记与「移除（撤销添加）」
@@ -4179,6 +4210,16 @@ async function openExportDialog(){
     // （只是保留 scale 覆盖），这样校验比的才是「预览里的放大」vs「导出包的放大」。
     var bakeScale = S.bakeFontScale !== false;
     var bakedTrees = null;
+    // 原始模板的场景（只读）：结构核对要用它当"本来该有什么"的基准，
+    // 这样"源包/设计本身已经把键清空了、两边一起错"也能被发现。
+    var refScenes = {};
+    var refDirs = S.pkg.resolutions.map(function(r){ return r.dir; });
+    for (var ri = 0; ri < refDirs.length; ri++) {
+      var rdir = refDirs[ri];
+      if (!S.originalConfigs[rdir]) continue;
+      try { refScenes[rdir] = await CW.buildScene(S.pkg, rdir, { configText: S.originalConfigs[rdir], complication: S.complication || undefined }); }
+      catch (e) { console.warn("原始模板场景建不出来：" + rdir, e); }
+    }
     var beforeCanvases = {};
     // 预览基准 = 「导出真正能做到的效果」：贴图/几何/字体/颜色都画上，只排除做不到的
     // （旋转/不透明度/字距，以及共用字体文件夹下烘焙不了的缩放）。
@@ -4208,6 +4249,7 @@ async function openExportDialog(){
       styleOverrides: S.styleOverrides, visibility: S.visibility,
       // 导出侧真正执行的缩放/字体：可导出子集（剔掉了做不到的那些）
       exportableOverrides: projection.overrides,
+      refScenes: refScenes,
       scaleBake: bakeScale, scaleBaked: bakedTrees ? bakedTrees.baked : [],
       hasCompiledBin: !!S.pkg.hasCompiledBin, treeOrder: dirs,
       faceName: (S.info && S.info.m_name) || S.zipName,
@@ -4479,8 +4521,8 @@ function renderExportDialog(){
                 : '「未通过校验」只说明导出结果与预览在上面<b>点名的那条判据</b>上不一致 —— <b>包本身是完整可用的</b>'
                   + '（config.txt / 贴图 / background.png 都已写入），用不用由你判断；点「保存诊断包」能一次定位差在哪。') + '</div>');
     }
-    out.push('<table class="exT"><tr><th>树</th><th>尺寸</th><th>掩码 IoU</th><th>逐像素一致率(±8/255)</th>'
-      + '<th>仅预览有</th><th>仅导出有</th><th>最大元素偏差</th><th>结论</th></tr>');
+    out.push('<table class="exT"><tr><th>树</th><th>尺寸</th><th>掩码 IoU</th><th>逐像素一致率(±8/255,1px)</th>'
+      + '<th>必需键</th><th>仅预览有</th><th>仅导出有</th><th>最大元素偏差</th><th>结论</th></tr>');
     v.trees.forEach(function(t){
       var sc = ctx.input.scenes[t.dir];
       var pick = function(k, fallback){
@@ -4489,13 +4531,19 @@ function renderExportDialog(){
       var ci = pick("iou", { key:"iou", value:t.iou, threshold:G.iou, pass:t.iou >= G.iou });
       var cm = pick("match8", { key:"match8", value:t.match8, threshold:G.match8, pass:true, required:false });
       var cell = function(c, txt, isPct){
+        if (isPct && typeof txt === "number") txt = (txt * 100).toFixed(2) + "%"; else if (txt == null) txt = "—";
         return '<td' + (c.pass ? '' : ' style="color:#f0a0a0;font-weight:600"') + '>' + txt
           + '<br><span class="sub">阈值 ' + (isPct ? (c.threshold * 100).toFixed(1) + "%" : String(c.threshold))
           + (c.required === false ? ' · 参考' : '') + '</span></td>';
       };
+      var cs = pick("structure", { key: "structure", value: 0, threshold: 0, pass: true });
       out.push('<tr><td>' + esc(t.dir) + '</td><td>' + (sc ? sc.width + "×" + sc.height : "?") + '</td>'
         + cell(ci, t.iou.toFixed(4), false)
-        + cell(cm, t.match8 != null ? (t.match8 * 100).toFixed(2) + "%" : "—", true)
+        + cell(cm, t.match8 != null ? (t.matchTol != null ? t.matchTol : t.match8) * 100 : null, true)
+        + '<td' + (cs.pass ? '' : ' style="color:#f0a0a0;font-weight:600"') + '>'
+        + (cs.pass ? "完整" : "缺 " + cs.value + " 处") + (t.missingKeys && t.missingKeys.length
+            ? '<br><span class="sub">' + esc(t.missingKeys.slice(0, 2).map(function (m) { return m.elementId + " 缺 " + m.key; }).join("、"))
+              + (t.missingKeys.length > 2 ? " 等" : "") + '</span>' : '') + '</td>'
         + '<td>' + t.onlyBefore + '</td><td>' + t.onlyAfter + '</td>'
         + '<td>' + t.worstElementDelta.toFixed(2) + ' px</td>'
         + '<td>' + (t.pass ? '<span style="color:#7fd3a3">通过</span>'

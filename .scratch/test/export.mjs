@@ -829,6 +829,106 @@ try {
     fs.writeFileSync(path.join(OUT, "verify-clauses.json"), JSON.stringify({ A, B, thr }, null, 2));
   }
 
+  /* ---- 10. C：结构核对（两边一致地错的盲区） + D：门禁不误报 ---- */
+  console.log("\n=== 结构核对（必需键）与门禁边缘容差 ===");
+  {
+    const faceZip = path.join(ROOT, "LOWER DOWN-1e23bb3a.zip");
+    const openExport = async () => {
+      await page.$eval("#fileInput", (n) => { n.value = ""; });
+      await (await page.$("#fileInput")).uploadFile(faceZip);
+      await page.waitForFunction(() => !!window.CorosFaceStudio.state.scene, { timeout: 120000 });
+      await new Promise((r) => setTimeout(r, 400));
+      await page.evaluate(() => window.CorosFaceStudio.openExportDialog());
+      await page.waitForFunction(() => !!document.getElementById("exRun"), { timeout: 120000 });
+      await new Promise((r) => setTimeout(r, 250));
+      await page.evaluate(() => document.getElementById("exRun").click());
+      await page.waitForFunction(() => {
+        const c = window.CorosFaceStudio.state.exportCtx;
+        return !!(c && c.result && c.verify) && !c.busy;
+      }, { timeout: 300000 });
+    };
+
+    /* C：把月份字体的键清空 —— 预览与导出会一起丢掉月份（像素那条满分），结构那条必须抓住 */
+    await openExport();
+    const c0 = await page.evaluate(() => {
+      const S = window.CorosFaceStudio.state;
+      const v = S.exportCtx.verify;
+      return { ok: v.ok, trees: v.trees.map((t) => ({ dir: t.dir, match8: +(t.matchTol || t.match8).toFixed(4), miss: t.missingKeys.length })) };
+    });
+    check("对照：不动手脚时结构核对全绿（全部非空）",
+      c0.ok && c0.trees.every((t) => t.miss === 0), JSON.stringify(c0.trees));
+
+    const c1 = await page.evaluate(async () => {
+      const S = window.CorosFaceStudio.state;
+      // 清空月份字体键（模拟"源包/设计已经被清空"——两边一起错）
+      // 清空月份字体键（模拟"源包/设计已经被清空"——两边一起错），然后**重建**基准与导出，
+      // 这样像素那条仍然满分，只有结构核对能发现"月份其实画不出来"。
+      ["watchface_240x240", "watchface_260x260", "watchface_280x280", "watchface_800x800"].forEach((dir) => {
+        S.configByTree[dir] = S.configByTree[dir].replace(/^\[english_date_month_font\]=.*$/m, "[english_date_month_font]=");
+      });
+      S.sceneCache = {};
+      window.CorosFaceStudio.render();
+      await window.CorosFaceStudio.openExportDialog();
+      await new Promise((r) => setTimeout(r, 1500));
+      document.getElementById("exRun").click();
+      await new Promise((r) => setTimeout(r, 9000));
+      const v = S.exportCtx.verify;
+      return { ok: v.ok, summary: v.summary,
+               trees: v.trees.map((t) => ({ dir: t.dir, iou: t.iou, match8: +((t.matchTol || t.match8)).toFixed(4),
+                 pass: t.pass, failed: t.failedKeys, miss: t.missingKeys })) };
+    });
+    const anyMiss = c1.trees.filter((t) => t.miss.length);
+    check("C：月份字体键被清空时判为失败，并点名「哪个元素缺哪个键」（像素那条仍然满分）",
+      !c1.ok && anyMiss.length === 4
+      && anyMiss.every((t) => t.miss.some((m) => m.elementId.indexOf("dateMonth") >= 0 && m.key === "english_date_month_font"))
+      && c1.trees.every((t) => t.match8 >= 0.999 && t.iou === 1)
+      && /必需键/.test(c1.summary + c1.trees[0].failed.join()),
+      "缺键：" + JSON.stringify(anyMiss[0] && anyMiss[0].miss.slice(0, 2)) + " / 像素 " + JSON.stringify(c1.trees.map((t) => t.match8)));
+
+    /* D1：合法设计（换字体 + 显式颜色）必须通过 —— 边缘噪声不该判失败 */
+    await openExport();
+    const d1 = await page.evaluate(async () => {
+      const S = window.CorosFaceStudio.state;
+      const fontEls = S.scene.elements.filter((e) => e.font && e.font.folder);
+      fontEls.forEach((e) => { S.styleOverrides[e.id] = Object.assign({}, S.styleOverrides[e.id], { color: "#ff3b30", fontFamily: "PingFang SC" }); });
+      S.bg = Object.assign({}, S.bg, { mode: "color", color: "#103050" });
+      window.CorosFaceStudio.render();
+      await window.CorosFaceStudio.openExportDialog();
+      await new Promise((r) => setTimeout(r, 1200));
+      document.getElementById("exRun").click();
+      await new Promise((r) => setTimeout(r, 8000));
+      const v = S.exportCtx.verify;
+      return v ? { ok: v.ok, summary: v.summary,
+        trees: v.trees.map((t) => ({ dir: t.dir, exact: +(t.match8).toFixed(4), tol: +((t.matchTol || 0)).toFixed(4), iou: t.iou, pass: t.pass, failed: t.failedKeys })) } : null;
+    });
+    check("D1：换字体 + 显式颜色的合法设计通过（旧的精确逐像素会误报，新的 1px 容差通过）",
+      !!d1 && d1.ok && d1.trees.every((t) => t.pass)
+      && d1.trees.some((t) => t.tol > t.exact) && d1.trees.every((t) => t.iou === 1),
+      d1 ? "精确 " + JSON.stringify(d1.trees.map((t) => t.exact)) + " → 容差 " + JSON.stringify(d1.trees.map((t) => t.tol)) : "没有校验结果");
+
+    /* D2：真实的结构性错误必须仍然失败（把基准内容整体挪 5px） */
+    const d2 = await page.evaluate(async () => {
+      const S = window.CorosFaceStudio.state;
+      const c = S.exportCtx;
+      Object.keys(c.input.beforeCanvases).forEach((dir) => {
+        const cv = c.input.beforeCanvases[dir];
+        const tmp = document.createElement("canvas");
+        tmp.width = cv.width; tmp.height = cv.height;
+        tmp.getContext("2d").drawImage(cv, 0, 0);
+        const ctx = cv.getContext("2d", { willReadFrequently: true });
+        ctx.clearRect(0, 0, cv.width, cv.height);
+        ctx.drawImage(tmp, 5, 0);                       // 整体右移 5px
+      });
+      const v = await window.CorosFaceStudio.reverifyExport();
+      return { ok: v.ok, summary: v.summary,
+               trees: v.trees.map((t) => ({ dir: t.dir, iou: +t.iou.toFixed(4), exact: +t.match8.toFixed(4), tol: +((t.matchTol || 0)).toFixed(4), pass: t.pass, failed: t.failedKeys })) };
+    });
+    check("D2：元素整体挪 5px（结构性错误）仍然被判失败（1px 容差抓不到它）",
+      !d2.ok && d2.trees.every((t) => !t.pass) && d2.trees.every((t) => t.tol < 0.995),
+      JSON.stringify(d2.trees.map((t) => ({ iou: t.iou, tol: t.tol, failed: t.failed }))));
+    fs.writeFileSync(path.join(OUT, "structure-gate.json"), JSON.stringify({ c0, c1, d1, d2 }, null, 2));
+  }
+
   check("整个过程无未捕获的页面错误", pageErrors.length === 0, pageErrors.join(" | ") || "0 errors");
 
   /* ---- persist the summary ------------------------------------------- */
