@@ -848,6 +848,184 @@ try {
     `${bAfter.cfg} / x=${bAfter.hourX}`);
   await faceShot("2c-bundle-imported-face.png");
 
+  /* ============ 6c. 放大后的界面几何 + 越界提示（实测口径） ============ */
+  console.log("\n=== 6c. 整串放大后的界面几何与越界提示 ===");
+  {
+    const DIG8 = ["timeDigit:hours.high", "timeDigit:hours.low", "timeDigit:minutes.high", "timeDigit:minutes.low"];
+    const geom = await page.evaluate((ids) => {
+      const S = window.CorosFaceStudio.state;
+      const R = window.CorosFaceStudio.paintRects();
+      const out = { painted: {}, bounds: {}, zoom: S.zoom, canvas: S.scene.width, scale: (S.styleOverrides[ids[0]] || {}).scale };
+      ids.concat(["timeSeparator"]).forEach((id) => {
+        out.painted[id] = R[id];
+        out.bounds[id] = window.CorosFaceStudio.elementBounds(id);
+      });
+      // 独立算一遍「整串绕串心展开」（组心 = 四个字形 bounds 的包围盒中心）
+      const bs = ids.map((id) => out.bounds[id]);
+      const gx = (Math.min.apply(null, bs.map((b) => b.x)) + Math.max.apply(null, bs.map((b) => b.x + b.w))) / 2;
+      const k = 1 - out.scale;
+      out.expect = {};
+      ids.forEach((id) => {
+        const b = out.bounds[id];
+        out.expect[id] = { x: b.x + Math.round((gx - b.x) * k), w: b.w * out.scale, h: b.h * out.scale };
+      });
+      // 冒号画在"画出来的"时个位右缘与分十位左缘的中点
+      const hl = R["timeDigit:hours.low"], mh = R["timeDigit:minutes.high"];
+      out.colonExpect = { cx: (hl.x + hl.w + mh.x) / 2, w: out.bounds.timeSeparator.w * out.scale, h: out.bounds.timeSeparator.h * out.scale };
+      return out;
+    }, DIG8);
+    const bad = DIG8.filter((id) => Math.abs(geom.painted[id].x - geom.expect[id].x) > 1
+      || Math.abs(geom.painted[id].w - geom.expect[id].w) > 0.01 || Math.abs(geom.painted[id].h - geom.expect[id].h) > 0.01);
+    check("预览里四个字形画出来的矩形 = 独立算出的「整串绕串心展开」",
+      bad.length === 0 && geom.scale === 2,
+      bad.length ? bad.map((id) => id + " " + JSON.stringify(geom.painted[id])).join(" | ")
+        : `scale=${geom.scale} 例如 ${DIG8[0]} ${JSON.stringify(geom.painted[DIG8[0]])}（bounds ${JSON.stringify(geom.bounds[DIG8[0]])}）`);
+    const sep = geom.painted.timeSeparator;
+    check("中间冒号：画出来的矩形跟着整串放大，并居中于时分之间",
+      Math.abs(sep.w - geom.colonExpect.w) < 0.01 && Math.abs(sep.w / geom.bounds.timeSeparator.w - geom.scale) < 0.01
+      && Math.abs(sep.x + sep.w / 2 - geom.colonExpect.cx) <= 1,
+      `冒号 ${JSON.stringify(sep)}（1× 时 ${JSON.stringify(geom.bounds.timeSeparator)}）中点 ${(sep.x + sep.w / 2).toFixed(1)} vs 期望 ${geom.colonExpect.cx.toFixed(1)}`);
+
+    // 选框：覆盖层蓝色像素的范围要和"画出来的并集"一致（超出画布的部分会被画布裁掉）
+    const boxCmp = await page.evaluate((ids) => {
+      const S = window.CorosFaceStudio.state;
+      window.CorosFaceStudio.select(ids);
+      window.CorosFaceStudio.render();
+      const ov = document.getElementById("overlay");
+      const dpr = Math.max(1, window.devicePixelRatio || 1);
+      const d = ov.getContext("2d").getImageData(0, 0, ov.width, ov.height).data;
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      for (let y = 0; y < ov.height; y++) for (let x = 0; x < ov.width; x++) {
+        const p = (y * ov.width + x) * 4;
+        if (d[p + 2] > 180 && d[p] < 140 && d[p + 1] > 120) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      }
+      const R = window.CorosFaceStudio.paintRects(), z = S.zoom;
+      let ux0 = 1e9, uy0 = 1e9, ux1 = -1e9, uy1 = -1e9;
+      ids.forEach((id) => { const r = R[id]; ux0 = Math.min(ux0, r.x); uy0 = Math.min(uy0, r.y); ux1 = Math.max(ux1, r.x + r.w); uy1 = Math.max(uy1, r.y + r.h); });
+      const W = S.scene.width * z, H = S.scene.height * z;
+      const clampBox = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+      return { got: { x0: x0 / dpr, y0: y0 / dpr, x1: (x1 + 1) / dpr, y1: (y1 + 1) / dpr },
+               want: { x0: clampBox(ux0 * z, 0, W), y0: clampBox(uy0 * z, 0, H), x1: clampBox(ux1 * z, 0, W), y1: clampBox(uy1 * z, 0, H) },
+               boundsOnly: { w: ((Object.values(R), 0), 0) } };
+    }, DIG8);
+    const g = boxCmp.got, w = boxCmp.want;
+    check("选框 = 画出来的并集（贴住字形、只被画布边缘裁掉）",
+      Math.abs(g.x0 - w.x0) <= 3 && Math.abs(g.y0 - w.y0) <= 3 && Math.abs(g.x1 - w.x1) <= 3 && Math.abs(g.y1 - w.y1) <= 3,
+      `选框 ${JSON.stringify(g)} / 画出来(裁到画布) ${JSON.stringify(w)}`);
+
+    // 拖动：整串一起拖 → 每件画出来的矩形都走 (40,20)；只拖一个字 → 它自己的画面也走 (40,20)
+    // 注意：状态行文字换行会改高度、把画布重新居中（既有行为），拖动中 client↔表盘 的映射
+    // 会跟着变。测试里先把状态行高度钉住，这样量到的是几何本身，不是布局抖动。
+    await page.evaluate(() => {
+      const s = document.getElementById("status");
+      s.dataset.prevStyle = s.getAttribute("style") || "";
+      s.style.height = "34px"; s.style.minHeight = "34px"; s.style.overflow = "hidden";
+    });
+    const dragBy = async (ids, dx, dy) => {
+      const from = await page.evaluate((x) => {
+        const S = window.CorosFaceStudio.state;
+        window.CorosFaceStudio.select(x);
+        window.CorosFaceStudio.render();
+        const r = window.CorosFaceStudio.paintRects()[x[0]];
+        return { x: r.x + r.w / 2, y: r.y + r.h / 2, before: window.CorosFaceStudio.paintRects() };
+      }, ids);
+      const fr = await page.evaluate(() => { const r = document.getElementById("face").getBoundingClientRect(); return { left: r.left, top: r.top }; });
+      const zoom = await page.evaluate(() => window.CorosFaceStudio.state.zoom);
+      const p0 = { x: fr.left + from.x * zoom, y: fr.top + from.y * zoom };
+      const p1 = { x: p0.x + dx * zoom, y: p0.y + dy * zoom };
+      await page.keyboard.down("Alt");                       // ⌥ = 绕开吸附
+      await page.mouse.move(p0.x, p0.y);
+      await page.mouse.down();
+      await page.mouse.move((p0.x + p1.x) / 2, (p0.y + p1.y) / 2, { steps: 8 });
+      await page.mouse.move(p1.x, p1.y, { steps: 8 });
+      await page.mouse.up();
+      await page.keyboard.up("Alt");
+      await new Promise((r) => setTimeout(r, 300));
+      return page.evaluate((x) => ({ after: window.CorosFaceStudio.paintRects(),
+        bounds: x.reduce((o, id) => (o[id] = window.CorosFaceStudio.elementBounds(id), o), {}) }), ids);
+    };
+    const all0 = await page.evaluate((ids) => window.CorosFaceStudio.paintRects(), DIG8);
+    const all1 = await dragBy(DIG8, 40, 20);
+    const allBad = DIG8.filter((id) => Math.abs(all1.after[id].x - all0[id].x - 40) > 1 || Math.abs(all1.after[id].y - all0[id].y - 20) > 1);
+    check("整串一起拖 (+40,+20)：四件画出来的矩形都走 (40,20)（±1px 取整）",
+      allBad.length === 0,
+      allBad.length ? allBad.map((id) => id + " Δ=" + JSON.stringify({ x: all1.after[id].x - all0[id].x, y: all1.after[id].y - all0[id].y })).join(" | ")
+        : DIG8.map((id) => `Δ(${(all1.after[id].x - all0[id].x).toFixed(0)},${(all1.after[id].y - all0[id].y).toFixed(0)})`).join(" "));
+    await page.evaluate(() => window.CorosFaceStudio.undo());
+    await new Promise((r) => setTimeout(r, 400));
+    const one0 = await page.evaluate((id) => ({ p: window.CorosFaceStudio.paintRects()[id], b: window.CorosFaceStudio.elementBounds(id) }), DIG8[0]);
+    const one1 = await dragBy([DIG8[0]], 40, 20);
+    check("只拖一个字形 (+40,+20)：画面上它自己走 (40,20)，bounds 只走一部分（整串位移被重算 → 必须反解）",
+      Math.abs(one1.after[DIG8[0]].x - one0.p.x - 40) <= 1 && Math.abs(one1.bounds[DIG8[0]].x - one0.b.x - 40) > 4
+      && (one1.bounds[DIG8[0]].x - one0.b.x) > 0,
+      `画面 Δx=${(one1.after[DIG8[0]].x - one0.p.x).toFixed(1)} vs bounds Δx=${(one1.bounds[DIG8[0]].x - one0.b.x).toFixed(1)}`);
+    await page.evaluate(() => window.CorosFaceStudio.undo());
+    await new Promise((r) => setTimeout(r, 400));
+
+    // 越界提示：独立参考 = 用渲染器自己的 scene.draw 画到带边距的大画布，逐像素量圆外
+    const refOutside = () => page.evaluate(() => {
+      const S = window.CorosFaceStudio.state;
+      const run = S.scene.elements.filter((e) =>
+        (e.kind === "timeDigit" && (e.partId === "hours" || e.partId === "minutes")) ||
+        (e.kind === "timeSeparator" && !/complication/i.test(e.id)));
+      const M = S.scene.width * 2;
+      const cv = document.createElement("canvas");
+      cv.width = cv.height = S.scene.width + M * 2;
+      const ctx = cv.getContext("2d", { willReadFrequently: true });
+      const save = S.scene.elements; S.scene.elements = run;
+      ctx.save(); ctx.translate(M, M);
+      S.scene.draw.call(S.scene, ctx, { time: S.time, values: S.values, styleOverrides: S.styleOverrides, visibility: S.visibility });
+      ctx.restore();
+      S.scene.elements = save;
+      const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+      const r = Math.min(S.scene.width, S.scene.height) / 2, c = S.scene.width / 2;
+      let out = 0, maxOver = 0;
+      for (let y = 0; y < cv.height; y++) for (let x = 0; x < cv.width; x++) {
+        if (d[(y * cv.width + x) * 4 + 3] <= 8) continue;
+        const dist = Math.hypot((x - M) + 0.5 - c, (y - M) + 0.5 - c);
+        if (dist > r + 0.25) { out++; if (dist - r > maxOver) maxOver = dist - r; }
+      }
+      return { out, maxOver: Math.round(maxOver * 10) / 10 };
+    });
+    const statusText = () => page.evaluate(() => document.getElementById("status").textContent.replace(/\s+/g, " "));
+    const ref2 = await refOutside();
+    const st2 = await statusText();
+    check("2× 时按墨迹实测量：圆外 0 像素 → 界面不提示（按格子算的旧口径会误报）",
+      ref2.out === 0 && !/个墨迹像素落在圆形可视区外/.test(st2) && !/已超出圆形可视区/.test(st2),
+      `独立实测 ${JSON.stringify(ref2)}；状态行 ${/可视区/.test(st2) ? "有提示" : "无提示"}`);
+    await page.evaluate(() => {
+      const S = window.CorosFaceStudio.state;
+      ["timeDigit:hours.high", "timeDigit:hours.low", "timeDigit:minutes.high", "timeDigit:minutes.low"]
+        .forEach((id) => { S.styleOverrides[id] = Object.assign({}, S.styleOverrides[id], { scale: 3 }); });
+      window.CorosFaceStudio.render();
+    });
+    await new Promise((r) => setTimeout(r, 500));
+    const ref3 = await refOutside();
+    const st3 = await statusText();
+    const m3 = /时间串在 3× 下整串有 (\d+) 个墨迹像素落在圆形可视区外（最外侧超出 ([\d.]+)px/.exec(st3);
+    check("3× 时真的被切：提示报的像素数与最外侧越界量 = 独立逐像素实测",
+      !!m3 && Number(m3[1]) === ref3.out && Math.abs(Number(m3[2]) - ref3.maxOver) < 0.6,
+      m3 ? `提示 ${m3[1]}px / ${m3[2]}px  vs 实测 ${ref3.out}px / ${ref3.maxOver}px` : "没有提示；实测 " + JSON.stringify(ref3));
+    const panelWarn = await page.evaluate((id) => {
+      window.CorosFaceStudio.select([id]);
+      window.CorosFaceStudio.render();
+      return /落在圆形可视区外/.test(document.getElementById("propsWrap").textContent);
+    }, DIG8[0]);
+    check("属性面板里同样提示（选中时间字形时就能看到）", panelWarn);
+    await shot("2c-timefix-run-warn-3x.png");
+    await page.evaluate(() => {
+      const S = window.CorosFaceStudio.state;
+      ["timeDigit:hours.high", "timeDigit:hours.low", "timeDigit:minutes.high", "timeDigit:minutes.low"]
+        .forEach((id) => { S.styleOverrides[id] = Object.assign({}, S.styleOverrides[id], { scale: 2 }); });
+      window.CorosFaceStudio.select([]);
+      window.CorosFaceStudio.render();
+    });
+    await new Promise((r) => setTimeout(r, 400));
+    await shot("2c-timefix-sel-800-2x.png");
+    const stBack = await statusText();
+    check("调回 2×：提示又消失（不是一直响）", !/可视区/.test(stBack), stBack.slice(0, 60));
+  }
+
   check("整个过程无未捕获的页面错误", pageErrors.length === 0, pageErrors.join(" | ") || "0 errors");
 } finally {
   await browser.close();

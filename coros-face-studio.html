@@ -123,6 +123,10 @@ select option{background:#161a20;color:var(--fg)}
 .row.off .tag.off{color:var(--fg3);border:1px solid #454e5c;border-radius:3px;padding:0 4px}
 .row.off:hover{opacity:.9;background:#222731}
 .row.off .btn{padding:2px 8px;font-size:11px}
+/* 已启用（可开启的控件开着）：实线左边框 + 「关闭」，与未启用的虚线一眼可分 */
+.row.on{border-left-style:solid;border-left-color:#3fae6a}
+.row.on .tag.on{color:#7ee2a8;border:1px solid #2f6b47;border-radius:3px;padding:0 4px}
+.row.on .btn{padding:2px 8px;font-size:11px}
 .gHint{font-size:11px;color:var(--fg3);padding:2px 10px 6px;line-height:1.5}
 .row .kind{
   flex:0 0 auto;font-size:10px;color:var(--fg3);background:#1a1e25;
@@ -584,6 +588,7 @@ var S = {
   originalZip:null,          // 打开时的原始 ArrayBuffer（导出用：逐字节保留未改动条目）
   geometry:{},               // dir -> { elementId -> {x,y,w,h} }（工程内持久化）
   added:{},                  // dir -> { addItemId -> true }（用户添加的，可移除）
+  addItems:{},               // dir -> { elementId -> addItemId }（「可开启的控件」开关列表要能关回去）
   sceneCache:{},             // dir -> Scene
   time:{hour:10,minute:9,second:30,month:10,day:24,weekdayIndex:0},
   live:true, values:{}, backdrop:"white",
@@ -732,7 +737,8 @@ function snapshot(){
   return JSON.stringify({
     tree:S.tree, live:S.live, time:S.time, values:S.values, backdrop:S.backdrop,
     styleOverrides:S.styleOverrides, visibility:S.visibility, locks:S.locks,
-    configByTree:S.configByTree, geometry:S.geometry, added:S.added, complication:S.complication,
+    configByTree:S.configByTree, geometry:S.geometry, added:S.added, addItems:S.addItems,
+    complication:S.complication,
     artwork:S.artwork, backdropColor:S.backdropColor, syncAll:S.syncAll, bg:S.bg,
     edits:S.edits, sel:S.sel, primary:S.primary,
     showHidden:S.showHidden, showCircle:S.showCircle, circleMask:S.circleMask, clampCircle:S.clampCircle
@@ -756,6 +762,7 @@ async function restore(snap){
   S.backdrop = m.backdrop; S.styleOverrides = m.styleOverrides;
   S.visibility = m.visibility; S.locks = m.locks;
   S.configByTree = m.configByTree; S.geometry = m.geometry || {}; S.added = m.added || {};
+  S.addItems = m.addItems || {};
   S.complication = m.complication || null; S.artwork = m.artwork || null;
   S.backdropColor = m.backdropColor || "#000000"; S.syncAll = m.syncAll;
   if (m.bg) S.bg = m.bg;
@@ -822,7 +829,7 @@ async function openFaceBytes(buf, label){
   S.pkg = pkg; S.zipName = label;
   S.info = pkg.info || {};
   // 每棵树的 configText 作为编辑起点
-  S.configByTree = {}; S.geometry = {}; S.added = {}; S.originalConfigs = {}; S.originalBounds = {};
+  S.configByTree = {}; S.geometry = {}; S.added = {}; S.addItems = {}; S.originalConfigs = {}; S.originalBounds = {};
   pkg.resolutions.forEach(function(r){ S.configByTree[r.dir] = r.configText; S.originalConfigs[r.dir] = r.configText; });
   S.originalZip = buf;
   S.sceneCache = {}; S.edits = []; S.undo = []; S.redo = [];
@@ -1052,39 +1059,74 @@ function faceCircle(w, h){
   return { cx: w/2, cy: h/2, r: Math.min(w, h)/2 };
 }
 /**
- * 整串时间（时/分四字 + 中间冒号）在放大后是否越出圆形可视区 / 表盘。
- * 越出不会阻止导出（固件照画），但手表上那部分看不见 —— 界面必须提示，让用户自己决定。
+ * 整串时间（时/分四字 + 中间冒号）放大后，**有多少墨迹真的落在圆形可视区外**。
+ *
+ * 判法是实测，不是估算：把这几件元素按预览同一条绘制路径画到一张空白画布上，再逐像素量
+ * 它到圆心的距离。拿"格子的四个角"去比半径两边都会错 —— 墨迹不是矩形（格子有留白，
+ * 角上的判法会把没被切的报成被切；反过来弧线边缘也会漏报）。
+ *
+ * 没被切就不提示：一个总在响的警告等于没有警告。越界也不会阻止导出（固件照画）。
  */
+var _trwCache = { key:"", val:null };
 function timeRunWarning(scene, overrides){
   scene = scene || S.scene;
   if (!scene) return null;
-  var groups = CW.fixedGlyphGroups(scene.elements, overrides || S.styleOverrides);
-  var g = groups && groups.timeRun;
+  var ov = overrides || S.styleOverrides;
+  var groups = CW.fixedGlyphGroups(scene.elements, ov);
+  var g = groups && groups.timeRun;                     // 没放大就不会有这个塌陷/越界问题
   if (!g) return null;
-  var k = g.scale || 1;
   var els = scene.elements.filter(function(el){
     if (el.kind === "timeDigit") return el.partId === "hours" || el.partId === "minutes";
     if (el.kind === "timeSeparator") return !/complication/i.test(el.id);
     return false;
   });
   if (!els.length) return null;
+  var PR = CW.paintRects(scene, ov).rects;
   var x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
   els.forEach(function(el){
-    var sh = CW.glyphGroupShift(el, groups, overrides || S.styleOverrides);
-    var own = (overrides || S.styleOverrides)[el.id];
-    var sc = own && own.scale != null ? Number(own.scale) : k;
-    var bx = el.bounds.x + sh.x, by = el.bounds.y + sh.y;
-    x0 = Math.min(x0, bx); y0 = Math.min(y0, by);
-    x1 = Math.max(x1, bx + el.bounds.w * sc); y1 = Math.max(y1, by + el.bounds.h * sc);
+    var r = PR[el.id]; if (!r) return;
+    x0 = Math.min(x0, r.x); y0 = Math.min(y0, r.y);
+    x1 = Math.max(x1, r.x + r.w); y1 = Math.max(y1, r.y + r.h);
   });
+  if (!isFinite(x0)) return null;
   var c = faceCircle(scene.width, scene.height);
-  var outside = [[x0,y0],[x1,y0],[x0,y1],[x1,y1]].some(function(pt){
-    var dx = pt[0] - c.cx, dy = pt[1] - c.cy;
-    return Math.sqrt(dx*dx + dy*dy) > c.r + 0.5 || pt[0] < 0 || pt[1] < 0 || pt[0] > scene.width || pt[1] > scene.height;
-  });
-  if (!outside) return null;
-  return "在 " + k + "× 下已超出圆形可视区（画出来 " + Math.round(x1 - x0) + "×" + Math.round(y1 - y0)
-    + "，圆直径 " + Math.round(c.r * 2) + "）：超出部分在手表上看不见，请缩小字号或把数字挪进圆内";
+  // 同一帧里 syncStatus / syncProps 各问一次：按"整串矩形 + 倍数 + 时刻 + 可见性"缓存
+  var key = [scene.width, g.scale, Math.round(x0), Math.round(y0), Math.round(x1), Math.round(y1),
+    S.time.hour, S.time.minute, els.map(function(el){ return isVisible(el) ? 1 : 0; }).join("")].join("|");
+  if (_trwCache.key === key) return _trwCache.val;
+
+  var pad = 2;
+  var bx = Math.floor(x0) - pad, by = Math.floor(y0) - pad;
+  var bw = Math.ceil(x1) + pad - bx, bh = Math.ceil(y1) + pad - by;
+  var msg = null;
+  if (bw > 0 && bh > 0 && bw * bh <= 8e6){
+    var cv = document.createElement("canvas");
+    cv.width = bw; cv.height = bh;
+    var ctx = cv.getContext("2d", { willReadFrequently: true });
+    // 和预览完全同一条绘制路径（paintSceneInto），整串位移也照旧由 glyphGroups 施加
+    var state = makePaintState(scene, { time:S.time, values:S.values, styleOverrides:ov, visibility:visibleMap(), pixelScale:1 });
+    ctx.save();
+    ctx.translate(-bx, -by);
+    paintSceneInto(ctx, { width:scene.width, height:scene.height, elements:els, images:scene.images }, state);
+    ctx.restore();
+    var data = ctx.getImageData(0, 0, bw, bh).data;
+    var outside = 0, maxOver = 0;
+    for (var y = 0; y < bh; y++){
+      for (var x = 0; x < bw; x++){
+        if (data[(y * bw + x) * 4 + 3] <= 8) continue;      // 空白
+        var dx = (bx + x + 0.5) - c.cx, dy = (by + y + 0.5) - c.cy;
+        var d = Math.sqrt(dx*dx + dy*dy);
+        if (d > c.r + 0.25){ outside++; if (d - c.r > maxOver) maxOver = d - c.r; }
+      }
+    }
+    if (outside){
+      msg = "在 " + g.scale + "× 下整串有 " + outside + " 个墨迹像素落在圆形可视区外（最外侧超出 "
+        + (Math.round(maxOver * 10) / 10) + "px，圆直径 " + Math.round(c.r * 2)
+        + "）：手表上看不见这部分，请缩小字号或把数字挪进圆内";
+    }
+  }
+  _trwCache.key = key; _trwCache.val = msg;
+  return msg;
 }
 /** 在已经按表盘坐标缩放过的 ctx 上，把圆外内容抹掉。 */
 function clipToFaceCircle(ctx, w, h){
@@ -1125,9 +1167,16 @@ function renderTreeToCanvas(scene, opts){
 /** 精灵模式下的着色：离屏画一遍，再用 source-in 染色，保持 alpha 轮廓。 */
 var _tint = document.createElement("canvas");
 function drawTinted(ctx, el, state, color){
-  var b = el.bounds;
+  // 抠图的范围取"画出来的矩形"（放大后的格子、整串展开后的冒号都在里面），否则放大后
+  // 贴图会被裁到 1× 的框里 —— 预览就等于导出后的样子。
+  var ov = (state && state.styleOverrides) || {};
+  var groups = state && state.glyphGroups;
+  var elements = state && state.scene ? state.scene.elements : null;
+  var sh = (groups ? CW.glyphGroupShift(el, groups, ov) : null) || { x:0, y:0 };
+  var pr = CW.paintedRect(el, groups, ov, elements) || el.bounds;
+  var x0 = pr.x - sh.x, y0 = pr.y - sh.y, w = pr.w, h = pr.h;   // 整串位移由调用方 translate
   var pad = 2;
-  var x0 = b.x-pad, y0 = b.y-pad, w = b.w+pad*2, h = b.h+pad*2;
+  x0 -= pad; y0 -= pad; w += pad*2; h += pad*2;
   if (w<=0 || h<=0) return;
   var sc = state.pixelScale || 1;
   var tw = Math.max(1, Math.ceil(w*sc)), th = Math.max(1, Math.ceil(h*sc));
@@ -1257,6 +1306,26 @@ function paintBackdrop(ctx, w, h){
   }
 }
 
+/* ---- 界面几何的唯一口径：画出来的矩形（渲染器 paintedRect）+ 它的反解 ---- */
+/* 画布上看到的东西 = bounds + 整串位移 + style scale。选框、手柄、命中、状态行读数、
+ * 拖动/缩放/对齐/约束全部读这一份；写回 config 的真值仍然是 el.bounds。 */
+function paintRectsMap(){ return CW.paintRects(S.scene, S.styleOverrides); }
+function paintRectOf(el){
+  if (!el) return null;
+  if (!S.scene) return el.bounds;
+  return CW.paintedRect(el, CW.fixedGlyphGroups(S.scene.elements, S.styleOverrides), S.styleOverrides, S.scene.elements)
+      || el.bounds;
+}
+/** 想让元素画到 target（画出来的矩形）→ 写回 bounds（唯一一处反解）。 */
+function setPainted(el, target, silent){
+  applyBounds(el, CW.boundsForPaintedRect(S.scene, el, target, S.styleOverrides), silent);
+}
+/** 让画出来的矩形平移 (dx,dy)。 */
+function movePainted(el, dx, dy, silent){
+  var p = paintRectOf(el);
+  setPainted(el, { x:p.x+dx, y:p.y+dy, w:p.w, h:p.h }, silent);
+}
+
 function drawOverlay(){
   var scene = S.scene; if (!scene) return;
   var ov = $("#overlay"), ctx = ov.getContext("2d");
@@ -1264,6 +1333,9 @@ function drawOverlay(){
   ctx.setTransform(dpr,0,0,dpr,0,0);
   ctx.clearRect(0,0,ov.width,ov.height);
   var z = S.zoom;
+  // 画出来的矩形：整串位移 + scale 都在里面
+  var PR = paintRectsMap().rects;
+  var rectOf = function(el){ return PR[el.id] || el.bounds; };
 
   if (!S.circleMask && S.showCircle){
     // 遮罩关掉时才退回虚线参考圆（遮罩开着时圆圈边界已经由裁切表达了）
@@ -1280,20 +1352,20 @@ function drawOverlay(){
   // 悬停轮廓
   if (S.hover && !S.drag && S.hover !== S.primary){
     var he = scene.element(S.hover);
-    if (he) outline(ctx, he.bounds, z, "rgba(255,255,255,.34)", 1, null);
+    if (he) outline(ctx, rectOf(he), z, "rgba(255,255,255,.34)", 1, null);
   }
   // 选择框
   var els = selectedEls();
   if (els.length){
-    var box = unionBounds(els);
+    var box = unionBounds(els.map(rectOf));
     outline(ctx, box, z, "var", 0, "#4ea8ff");
     // 每个元素的细框
     if (els.length > 1){
-      els.forEach(function(el){ outline(ctx, el.bounds, z, "rgba(78,168,255,.45)", 1, null); });
+      els.forEach(function(el){ outline(ctx, rectOf(el), z, "rgba(78,168,255,.45)", 1, null); });
     }
     if (els.length === 1){
       var c = caps(els[0]);
-      if (c.size.ok && !S.locks[els[0].id]) drawHandles(ctx, els[0].bounds, z, true);
+      if (c.size.ok && !S.locks[els[0].id]) drawHandles(ctx, rectOf(els[0]), z, true);
       // 旋转没有 config 键：界面不提供（预览也不再应用），所以不画旋转手柄
     }
   }
@@ -1318,10 +1390,10 @@ function outline(ctx, b, z, stroke, lw, stroke2){
   ctx.strokeRect(Math.round(b.x*z)+.5, Math.round(b.y*z)+.5, Math.round(b.w*z), Math.round(b.h*z));
   ctx.restore();
 }
-function unionBounds(els){
+function unionBounds(rects){
   var x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
-  els.forEach(function(el){
-    var b=el.bounds;
+  rects.forEach(function(b){
+    if (!b) return;
     x0=Math.min(x0,b.x); y0=Math.min(y0,b.y);
     x1=Math.max(x1,b.x+b.w); y1=Math.max(y1,b.y+b.h);
   });
@@ -1434,7 +1506,8 @@ function syncStatus(){
     st("渲染", S.renderMs.toFixed(1)+" ms");
     st("已选", S.sel.length||0);
     if (el){
-      var b = el.bounds;
+      // 读数按"画出来的矩形"报：放大/整串展开后选框与光标就是按它走的
+      var b = paintRectOf(el) || el.bounds;
       st(labelCN(el), "x "+round(b.x)+" · y "+round(b.y)+" · w "+round(b.w)+" · h "+round(b.h));
     }
     if (S.clampHint) st("约束", "已贴住圆内侧", "warn");
@@ -1490,13 +1563,37 @@ function syncList(){
     wrap.appendChild(box);
   });
 
-  /* ---- 未启用、但本树可以开启的控件：直接列在列表里（灰显 + 一键启用） ---- */
+  /* ---- 可开启的控件：真正的开关列表 ----
+   * 已启用（S.addItems 里记着的、当前树真的存在的元素）留在列表里，「关闭」= 清空它写入
+   * 的键（和属性面板的「移除」同一条路：可 ⌘Z、进工程 JSON、导出同理）。
+   * 未启用的项仍然一键「启用」。模板原有的元素不在这里 —— 那类走属性面板的隐藏/移除。 */
+  var onRows = enabledAddRows(S.tree, q);
   var cat = buildAddCatalogue(S.tree).filter(function(x){ return !x.why && x.id; });
   if (q) cat = cat.filter(function(x){ return (x.label+"").toLowerCase().indexOf(q) >= 0 || String(x.id).toLowerCase().indexOf(q) >= 0; });
-  if (cat.length){
+  if (cat.length || onRows.length){
     var offBox = ce("div","group");
-    offBox.appendChild(ce("h3",null,"未启用（可开启） · "+cat.length));
-    offBox.appendChild(ce("div","gHint","这些控件模板里有对应的 config 键与贴图，但当前设计没启用；点「启用」即写入本树 config（等价于「添加」菜单里的同名项）。"));
+    offBox.appendChild(ce("h3",null,"可开启的控件 · 已启用 "+onRows.length+" / 未启用 "+cat.length));
+    offBox.appendChild(ce("div","gHint","这些控件模板里有对应的 config 键与贴图。点「启用」写入本树 config（等价于「添加」菜单里的同名项）；"
+      + "点「关闭」清空它写入的键、回到未启用，可以 ⌘Z 撤销。"));
+    onRows.forEach(function(row){
+      var el = row.el, vis = isVisible(el);
+      var nKeys = keysOwnedBy(el, S.scene).length;
+      var r = ce("div","row on");
+      r.setAttribute("title", "已启用：" + labelCN(el) + "\n" + el.id + (row.itemId ? "\n来自：" + row.itemId : "")
+        + "\n关闭会清空它独占的 " + nKeys + " 个 config 键（⌘Z 可撤销）");
+      r.dataset.id = el.id;
+      r.appendChild(ce("span","kind", KIND_BADGE[el.kind] || "·"));
+      r.appendChild(ce("span","rLabel", labelCN(el)));
+      r.appendChild(ce("span","tag on","已启用"));
+      if (!vis) r.appendChild(ce("span","tag","已隐藏"));
+      var off = ce("button","btn sm","关闭");
+      off.title = "清空它写入的 " + nKeys + " 个键，回到未启用（⌘Z 可撤销）；只想去掉显示请用属性面板的「隐藏」";
+      off.disabled = !nKeys;
+      off.dataset.act = "disable";
+      off.dataset.el = el.id;
+      r.appendChild(off);
+      offBox.appendChild(r);
+    });
     cat.forEach(function(item){
       var row = ce("div","row off");
       row.setAttribute("title", "未启用：" + item.label + "\n" + item.id + "\n写入 " + item.keys.map(function(k){ return k.key; }).join("  "));
@@ -1540,19 +1637,25 @@ function syncProps(){
   wrap.innerHTML = "";
 
   /* ---- 位置与大小：只出现能写回 config 的控件 ---- */
+  /* X/Y/W/H 显示的是"画出来的矩形"（放大后的字形画在哪就报哪），改的时候由同一处反解
+     写回 bounds —— 用户看到的和输入的是同一个坐标系。 */
+  var pBox = paintRectOf(el) || el.bounds;
   var s1 = ce("div","sect"); s1.appendChild(ce("h3",null,"位置与大小"));
   if (c.move.ok){
     var g = ce("div","pair");
-    g.appendChild(numField("X", el.bounds.x, 0.5, function(v){ moveBy(v - el.bounds.x, 0); }, c.move));
-    g.appendChild(numField("Y", el.bounds.y, 0.5, function(v){ moveBy(0, v - el.bounds.y); }, c.move));
+    // 回调里读"当下"的画出来的矩形：面板是构建时的快照，拖过之后不能拿旧值当基准
+    var nowP = function(){ return paintRectOf(el) || el.bounds; };
+    g.appendChild(numField("X", pBox.x, 0.5, function(v){ moveBy(v - nowP().x, 0); }, c.move));
+    g.appendChild(numField("Y", pBox.y, 0.5, function(v){ moveBy(0, v - nowP().y); }, c.move));
     s1.appendChild(g);
   } else {
     s1.appendChild(ce("p","hint warn", c.move.why));
   }
   if (c.size.ok){
     var g2 = ce("div","pair");
-    g2.appendChild(numField("W", el.bounds.w, 0.5, function(v){ resizeTo(v, el.bounds.h); }, c.size));
-    g2.appendChild(numField("H", el.bounds.h, 0.5, function(v){ resizeTo(el.bounds.w, v); }, c.size));
+    var nowP2 = function(){ return paintRectOf(el) || el.bounds; };
+    g2.appendChild(numField("W", pBox.w, 0.5, function(v){ resizeTo(v, nowP2().h); }, c.size));
+    g2.appendChild(numField("H", pBox.h, 0.5, function(v){ resizeTo(nowP2().w, v); }, c.size));
     s1.appendChild(g2);
   }
   if (c.scale.ok){
@@ -1830,20 +1933,21 @@ function sizeSeparator(el){
 
 /* ============================================================== 变更操作 === */
 function beginGesture(){ pushUndo(); }
+/** 平移选中的元素：(dx,dy) 按"画出来的矩形"走（X/Y 输入框、方向键）。 */
 function moveBy(dx, dy, silent){
   var els = selectedEls(); if (!els.length) return;
   els.forEach(function(el){
     var c = caps(el); if (!c.move.ok) return;
-    var b = el.bounds;
-    applyBounds(el, {x:b.x+dx, y:b.y+dy, w:b.w, h:b.h}, silent);
+    movePainted(el, dx, dy, silent);
   });
 }
+/** 改尺寸：w/h 是"画出来的矩形"的尺寸（W/H 输入框）。 */
 function resizeTo(w, h, silent){
   var els = selectedEls(); if (!els.length) return;
   els.forEach(function(el){
     var c = caps(el); if (!c.size.ok) return;
-    var b = el.bounds;
-    applyBounds(el, {x:b.x, y:b.y, w:Math.max(MIN_SIZE,w), h:Math.max(MIN_SIZE,h)}, silent);
+    var p = paintRectOf(el);
+    setPainted(el, { x:p.x, y:p.y, w:Math.max(MIN_SIZE,w), h:Math.max(MIN_SIZE,h) }, silent);
   });
 }
 function applyBounds(el, next, silent){
@@ -2298,6 +2402,23 @@ function keysOwnedBy(el, scene){
   });
 }
 
+/** 「可开启的控件」里已启用的那些：S.addItems 记着 elementId → addItemId，元素还在就是一行。 */
+function enabledAddRows(dir, q){
+  var map = S.addItems[dir] || {}, out = [];
+  var scene = (dir === S.tree) ? S.scene : S.sceneCache[dir];
+  if (!scene) return out;
+  var order = {};
+  scene.elements.forEach(function(e, i){ order[e.id] = i; });
+  Object.keys(map).forEach(function(id){
+    var el = scene.element(id);
+    if (!el) return;                                   // 已经关掉 / 不在这棵树里
+    if (q && (el.label + "").toLowerCase().indexOf(q) < 0 && id.toLowerCase().indexOf(q) < 0) return;
+    out.push({ id: id, el: el, itemId: map[id] });
+  });
+  out.sort(function(a, b){ return (order[a.id] == null ? 1e9 : order[a.id]) - (order[b.id] == null ? 1e9 : order[b.id]); });
+  return out;
+}
+
 function removeElement(el){
   if (!el) return;
   var scene = S.scene;
@@ -2319,7 +2440,7 @@ function removeElement(el){
   recordRemove(el, keys, before);
   S.sel = S.sel.filter(function(id){ return id !== el.id; });
   S.primary = null;
-  rebuildCurrentTree().then(function(){
+  return rebuildCurrentTree().then(function(){
     render();
     toast("已移除「" + labelCN(el) + "」（清空 " + keys.length + " 个键）");
   });
@@ -2364,6 +2485,12 @@ function recordRemove(el, keys, before){
   });
   // 移除后本树不再认为它是“用户添加的”
   if (S.added[S.tree]) delete S.added[S.tree][el.id];
+  // 「可开启的控件」开关列表：关掉的项要能回到未启用（连同 recordAdd 记下的 item id 一起清）
+  if (S.addItems[S.tree] && S.addItems[S.tree][el.id] !== undefined){
+    var itemId = S.addItems[S.tree][el.id];
+    delete S.addItems[S.tree][el.id];
+    if (S.added[S.tree]) delete S.added[S.tree][itemId];
+  }
 }
 
 /* ------------------------------------------- 编辑模型（同步到所有分辨率）--- */
@@ -2489,11 +2616,13 @@ function faceCoords(e){
 function hitElementAt(fx, fy, opts){
   opts = opts || {};
   if (!S.scene) return null;
+  // 命中用"画出来的矩形"：放大后的字形画在哪，点哪就选中它
+  var PR = paintRectsMap().rects;
   var cand = [];
   S.scene.elements.forEach(function(el, idx){
     // 锁定的元素仍然可以被点选（否则无法解锁或改样式），只是不能拖动
     if (!isVisible(el) && !S.showHidden) return;
-    var b = el.bounds;
+    var b = PR[el.id] || el.bounds;
     if (b.w <= 0 || b.h <= 0) return;
     if (fx >= b.x && fx <= b.x+b.w && fy >= b.y && fy <= b.y+b.h) cand.push({el:el, idx:idx, area:b.w*b.h});
   });
@@ -2502,7 +2631,7 @@ function hitElementAt(fx, fy, opts){
   return cand[0].el;
 }
 function handleAt(sx, sy, el){
-  var c = handleCentres(el.bounds, S.zoom);
+  var c = handleCentres(paintRectOf(el) || el.bounds, S.zoom);
   var best = null, bd = HANDLE_HIT/2 + 2;
   Object.keys(c).forEach(function(k){
     var d = Math.hypot(c[k][0]-sx, c[k][1]-sy);
@@ -2527,10 +2656,12 @@ function snapTargets(exceptIds){
     out.push({axis:"y", at:fc.cy-fc.r, kind:"circle", src:"circle"});
     out.push({axis:"y", at:fc.cy+fc.r, kind:"circle", src:"circle"});
   }
+  // 其它元素的吸附目标也取"画出来的矩形"：放大后的字形边在哪就吸哪
+  var PR = paintRectsMap().rects;
   scene.elements.forEach(function(el){
     if (exceptIds.indexOf(el.id) >= 0) return;
     if (!isVisible(el)) return;
-    var b = el.bounds;
+    var b = PR[el.id] || el.bounds;
     out.push({axis:"x", at:b.x, kind:"element", src:"element"});
     out.push({axis:"x", at:b.x+b.w/2, kind:"center", src:"element"});
     out.push({axis:"x", at:b.x+b.w, kind:"element", src:"element"});
@@ -2621,11 +2752,16 @@ function onPointerDown(e){
 }
 function startDrag(e, mode, handle, ids){
   var els = selectedEls();
-  var start = new Map();
-  els.forEach(function(el){ start.set(el.id, {x:el.bounds.x,y:el.bounds.y,w:el.bounds.w,h:el.bounds.h}); });
+  var start = new Map();          // bounds：写回 config 的真值
+  var startPaint = new Map();     // 画出来的矩形：几何运算的基准
+  els.forEach(function(el){
+    start.set(el.id, {x:el.bounds.x,y:el.bounds.y,w:el.bounds.w,h:el.bounds.h});
+    var p0 = paintRectOf(el) || el.bounds;
+    startPaint.set(el.id, {x:p0.x,y:p0.y,w:p0.w,h:p0.h});
+  });
   var p = faceCoords(e);
   S.drag = {
-    mode:mode, handle:handle, ids:ids, start:start,
+    mode:mode, handle:handle, ids:ids, start:start, startPaint:startPaint,
     startFace:p, moved:false, bypass:false,
     before: els.map(function(el){ return {id:el.id, b:{x:el.bounds.x,y:el.bounds.y,w:el.bounds.w,h:el.bounds.h}}; }),
     targets: snapTargets(ids)
@@ -2648,22 +2784,27 @@ function onPointerMove(e){
     // 拖动/缩放过程中暂停编辑记录与撤销入栈
     S.recordSuppress = true;
     if (S.drag.mode === "move"){
+      // 位移按"画出来的矩形"算：鼠标走 Δ，画面上的字形就走 Δ。整个选区一起解出**一个**
+      // bounds 增量（整串一起动时组心跟着动，逐元素各算各的会把整串拆散）。
       var dx = p.x - S.drag.startFace.x, dy = p.y - S.drag.startFace.y;
       var els = selectedEls(); if (!els.length) return;
-      var anchor = S.drag.start.get(els[0].id);
+      var anchor = S.drag.startPaint.get(els[0].id) || S.drag.start.get(els[0].id);
       var box = { x:anchor.x+dx, y:anchor.y+dy, w:anchor.w, h:anchor.h };
       box = applySnap(els[0], box, S.drag.targets, S.drag.bypass);
-      var sdx = box.x - anchor.x, sdy = box.y - anchor.y;
+      var want = { x: box.x - anchor.x, y: box.y - anchor.y };
+      var t = CW.boundsDeltaForPaintedMove(S.scene, els, want, S.styleOverrides, S.drag.start);
       els.forEach(function(el){
         if (!caps(el).move.ok) return;              // 锁定元素不跟着动
-        var s = S.drag.start.get(el.id);
-        var nb = applyCircleClamp(el, {x:s.x+sdx, y:s.y+sdy, w:s.w, h:s.h});
-        applyBounds(el, nb, true);
+        var s = S.drag.start.get(el.id), sp = S.drag.startPaint.get(el.id);
+        var targetPaint = { x:sp.x+want.x, y:sp.y+want.y, w:sp.w, h:sp.h };
+        var clamped = applyCircleClamp(el, targetPaint);
+        if (clamped !== targetPaint){ setPainted(el, clamped, true); return; }  // 圆约束拦住：单独回写
+        applyBounds(el, { x:s.x+t.x, y:s.y+t.y, w:s.w, h:s.h }, true);
       });
-      S.drag.dx = sdx; S.drag.dy = sdy;
+      S.drag.dx = t.x; S.drag.dy = t.y;
     } else {
       var one = selectedEls()[0]; if (!one || !caps(one).size.ok) return;
-      var s0 = S.drag.start.get(one.id);
+      var s0 = S.drag.startPaint.get(one.id) || S.drag.start.get(one.id);
       var nb = resizeFrom(s0, S.drag.handle, p.x, p.y, e.shiftKey);
       if (!S.drag.bypass){
         // 缩放时不吸附中心，只吸附边
@@ -2681,7 +2822,7 @@ function onPointerMove(e){
       }
       nb.w = Math.max(MIN_SIZE, nb.w); nb.h = Math.max(MIN_SIZE, nb.h);
       nb = applyCircleClamp(one, nb);
-      applyBounds(one, nb, true);
+      setPainted(one, nb, true);
     }
     S.drag.moved = true;
     render();
@@ -2735,9 +2876,10 @@ function onPointerUp(e){
     if (d.moved && S.marquee && Math.abs(S.marquee.x1-S.marquee.x0) >= 1 && Math.abs(S.marquee.y1-S.marquee.y0) >= 1){
       var x0 = Math.min(S.marquee.x0,S.marquee.x1), x1 = Math.max(S.marquee.x0,S.marquee.x1);
       var y0 = Math.min(S.marquee.y0,S.marquee.y1), y1 = Math.max(S.marquee.y0,S.marquee.y1);
+      var PRM = paintRectsMap().rects;
       S.sel = S.scene.elements.filter(function(el){
         if (!isVisible(el) && !S.showHidden) return false;
-        var b = el.bounds;
+        var b = PRM[el.id] || el.bounds;
         return b.x < x1 && b.x+b.w > x0 && b.y < y1 && b.y+b.h > y0;
       }).map(function(el){ return el.id; });
       S.primary = S.sel.length ? S.sel[S.sel.length-1] : null;
@@ -2934,6 +3076,7 @@ function projectJSON(){
     trees: S.configByTree,                     // dir -> configText（编辑后的完整文本）
     geometry: S.geometry,                       // dir -> { elementId: {x,y,w,h} }（含无坐标键的元素）
     added: S.added,                             // dir -> { addItemId: true }（用户添加的元素，可移除）
+    addItems: S.addItems,                       // dir -> { elementId: addItemId }（开关列表关回去用）
     complication: S.complication || null,       // 预览用：控件槽显示哪一种数值
     artwork: S.artwork || null,                 // 导入的 CorosLink 工程底图（仅预览）
     bg: JSON.parse(JSON.stringify(S.bg || {})),  // 设计背景（导出时渲染成 background.png）
@@ -3010,6 +3153,7 @@ async function loadProject(file){
     S.configByTree = d.trees || {};
     S.geometry = d.geometry || {};
     S.added = d.added || {};
+    S.addItems = d.addItems || {};
     S.complication = d.complication || null;
     S.artwork = d.artwork || null; S.backdropColor = d.backdropColor || "#000000";
     if (d.bg) S.bg = d.bg;
@@ -3128,6 +3272,9 @@ async function doAdd(item){
   // 记下真正新建出来的 element id，列表标签与「这是你添加的」提示都靠它
   S.added[S.tree] = S.added[S.tree] || {};
   fresh.forEach(function(e){ S.added[S.tree][e.id] = true; });
+  // 开关列表要知道"这个元素是哪个可开启项开出来的"，关闭时才回得到未启用
+  S.addItems[S.tree] = S.addItems[S.tree] || {};
+  fresh.forEach(function(e){ S.addItems[S.tree][e.id] = item.id; });
   S.sel = fresh.map(function(e){ return e.id; });
   S.primary = S.sel.length ? S.sel[0] : null;
   S.addCatalogue = buildAddCatalogue(S.tree);
@@ -3163,22 +3310,24 @@ function applyCircleClamp(el, bounds){
 }
 function alignSelection(mode){
   var els = selectedEls(); if (els.length < 2) return;
-  var box = unionBounds(els);
+  var PR = paintRectsMap().rects;
+  var rectOf = function(el){ return PR[el.id] || el.bounds; };
+  var box = unionBounds(els.map(rectOf));
   var c = faceCircle(S.scene.width, S.scene.height);
   pushUndo();
   var moved = 0;
   els.forEach(function(el){
     if (!caps(el).move.ok) return;
-    var b = el.bounds, nx = b.x, ny = b.y;
+    var p = rectOf(el), nx = p.x, ny = p.y;
     if (mode === "left") nx = box.x;
-    else if (mode === "right") nx = box.x + box.w - b.w;
-    else if (mode === "hcenter") nx = box.x + box.w/2 - b.w/2;
+    else if (mode === "right") nx = box.x + box.w - p.w;
+    else if (mode === "hcenter") nx = box.x + box.w/2 - p.w/2;
     else if (mode === "top") ny = box.y;
-    else if (mode === "bottom") ny = box.y + box.h - b.h;
-    else if (mode === "vcenter") ny = box.y + box.h/2 - b.h/2;
-    else if (mode === "centerFace") { nx = c.cx - b.w/2; }       // 贴表盘：水平居中 = 圆心
-    else if (mode === "middleFace") { ny = c.cy - b.h/2; }
-    if (nx !== b.x || ny !== b.y){ applyBounds(el, {x:Math.round(nx), y:Math.round(ny), w:b.w, h:b.h}); moved++; }
+    else if (mode === "bottom") ny = box.y + box.h - p.h;
+    else if (mode === "vcenter") ny = box.y + box.h/2 - p.h/2;
+    else if (mode === "centerFace") { nx = c.cx - p.w/2; }       // 贴表盘：水平居中 = 圆心
+    else if (mode === "middleFace") { ny = c.cy - p.h/2; }
+    if (nx !== p.x || ny !== p.y){ setPainted(el, {x:Math.round(nx), y:Math.round(ny), w:p.w, h:p.h}); moved++; }
   });
   render();
   toast("已对齐 " + moved + " 个元素（" + mode + "）");
@@ -3187,18 +3336,19 @@ function alignSelection(mode){
 function snapSelectionToFace(where){
   var els = selectedEls(); if (!els.length) return;
   var sc = S.scene, c = faceCircle(sc.width, sc.height);
+  var PR = paintRectsMap().rects;
   pushUndo();
   var moved = 0;
   els.forEach(function(el){
     if (!caps(el).move.ok) return;
-    var b = el.bounds, nx = b.x, ny = b.y;
+    var p = PR[el.id] || el.bounds, nx = p.x, ny = p.y;
     if (where === "left") nx = c.cx - c.r;
-    else if (where === "right") nx = c.cx + c.r - b.w;
+    else if (where === "right") nx = c.cx + c.r - p.w;
     else if (where === "top") ny = c.cy - c.r;
-    else if (where === "bottom") ny = c.cy + c.r - b.h;
-    else if (where === "hcenter") nx = c.cx - b.w/2;
-    else if (where === "vcenter") ny = c.cy - b.h/2;
-    applyBounds(el, {x:Math.round(nx), y:Math.round(ny), w:b.w, h:b.h});
+    else if (where === "bottom") ny = c.cy + c.r - p.h;
+    else if (where === "hcenter") nx = c.cx - p.w/2;
+    else if (where === "vcenter") ny = c.cy - p.h/2;
+    setPainted(el, {x:Math.round(nx), y:Math.round(ny), w:p.w, h:p.h});
     moved++;
   });
   render();
@@ -3208,31 +3358,34 @@ function distributeSelection(axis, mode){
   var els = selectedEls(); if (els.length < 3) return;
   var list = els.filter(function(el){ return caps(el).move.ok; });
   if (list.length < 3) return;
+  var PR = paintRectsMap().rects;
+  var rectOf = function(el){ return PR[el.id] || el.bounds; };
   var key = axis === "x" ? "x" : "y";
   var sizeKey = axis === "x" ? "w" : "h";
-  list.sort(function(a,b){ return (a.bounds[key] + a.bounds[sizeKey]/2) - (b.bounds[key] + b.bounds[sizeKey]/2); });
-  var first = list[0].bounds, last = list[list.length-1].bounds;
+  list.sort(function(a,b){ var ra = rectOf(a), rb = rectOf(b);
+    return (ra[key] + ra[sizeKey]/2) - (rb[key] + rb[sizeKey]/2); });
+  var first = rectOf(list[0]), last = rectOf(list[list.length-1]);
   pushUndo();
   if (mode === "gap"){
     // 等间隙：两端不动，中间的重排让相邻空隙相等
     var inner = list.slice(1, -1);
     var span = (last[key] + last[sizeKey]) - first[key];
-    var used = list.reduce(function(s2, el){ return s2 + el.bounds[sizeKey]; }, 0);
+    var used = list.reduce(function(s2, el){ return s2 + rectOf(el)[sizeKey]; }, 0);
     var gap = (span - used) / (list.length - 1);
     var cur = first[key] + first[sizeKey] + gap;
     inner.forEach(function(el){
-      var b = el.bounds, nb = {x:b.x, y:b.y, w:b.w, h:b.h};
-      nb[key] = Math.round(cur); cur += b[sizeKey] + gap;
-      applyBounds(el, nb);
+      var p = rectOf(el), nb = {x:p.x, y:p.y, w:p.w, h:p.h};
+      nb[key] = Math.round(cur); cur += p[sizeKey] + gap;
+      setPainted(el, nb);
     });
   } else {
     // 等中心：中心均匀分布（两端中心不动）
     var c0 = first[key] + first[sizeKey]/2, c1 = last[key] + last[sizeKey]/2;
     var step = (c1 - c0) / (list.length - 1);
     list.forEach(function(el, i){
-      var b = el.bounds, nb = {x:b.x, y:b.y, w:b.w, h:b.h};
-      nb[key] = Math.round(c0 + step*i - b[sizeKey]/2);
-      applyBounds(el, nb);
+      var p = rectOf(el), nb = {x:p.x, y:p.y, w:p.w, h:p.h};
+      nb[key] = Math.round(c0 + step*i - p[sizeKey]/2);
+      setPainted(el, nb);
     });
   }
   render();
@@ -3242,11 +3395,14 @@ function distributeSelection(axis, mode){
 function arrangeOnRing(radius, startDeg){
   var els = selectedEls(); if (els.length < 2) return;
   var sc = S.scene, c = faceCircle(sc.width, sc.height);
+  var PR = paintRectsMap().rects;
+  var rectOf = function(el){ return PR[el.id] || el.bounds; };
   var R = Math.max(4, Math.round(radius));
   var a0 = (startDeg == null ? -90 : startDeg) * Math.PI/180;
   var list = els.slice().sort(function(a,b){
-    var ca = Math.atan2(a.bounds.y + a.bounds.h/2 - c.cy, a.bounds.x + a.bounds.w/2 - c.cx);
-    var cb2 = Math.atan2(b.bounds.y + b.bounds.h/2 - c.cy, b.bounds.x + b.bounds.w/2 - c.cx);
+    var ra = rectOf(a), rb = rectOf(b);
+    var ca = Math.atan2(ra.y + ra.h/2 - c.cy, ra.x + ra.w/2 - c.cx);
+    var cb2 = Math.atan2(rb.y + rb.h/2 - c.cy, rb.x + rb.w/2 - c.cx);
     return ca - cb2;
   });
   pushUndo();
@@ -3255,9 +3411,9 @@ function arrangeOnRing(radius, startDeg){
     if (!caps(el).move.ok) return;
     var a = a0 + i*2*Math.PI/list.length;
     var px = c.cx + Math.cos(a)*R, py = c.cy + Math.sin(a)*R;
-    var b = el.bounds;
-    var nx = Math.round(px - b.w/2), ny = Math.round(py - b.h/2);
-    applyBounds(el, {x:nx, y:ny, w:b.w, h:b.h});
+    var p = rectOf(el);
+    var nx = Math.round(px - p.w/2), ny = Math.round(py - p.h/2);
+    setPainted(el, {x:nx, y:ny, w:p.w, h:p.h});
     placed.push(el.id + "@(" + nx + "," + ny + ")");
   });
   S.ringGuide = { r: R, angle: startDeg == null ? -90 : startDeg };
@@ -4295,6 +4451,14 @@ function bindUI(){
       doAdd(item);
       return;
     }
+    if (act === "disable"){
+      // 已启用项：关闭 = 清空它写入的 config 键，回到未启用（和属性面板的「移除」同一条路，
+      // 记录成一条 remove 编辑 → 可 ⌘Z、进工程 JSON、导出侧行为一致）
+      var elOff = S.scene.element(e.target.dataset.el);
+      if (!elOff){ toast("这个元素已经不在了", 4000); return; }
+      removeElement(elOff);
+      return;
+    }
     if (act === "vis"){
       pushUndo();
       S.visibility[id] = !isVisible(S.scene.element(id));
@@ -4380,6 +4544,9 @@ window.CorosFaceStudio = {
   loadProjectFile:loadProject,
   select:function(ids){ S.sel = [].concat(ids); S.primary = S.sel[S.sel.length-1] || null; render(); },
   elementBounds:function(id){ var e = S.scene && S.scene.element(id); return e ? Object.assign({}, e.bounds) : null; },
+  /** 画出来的矩形：界面几何（选框/手柄/命中/拖动/读数）的唯一口径。 */
+  paintedRect:function(id){ var e = S.scene && S.scene.element(id); return e ? paintRectOf(e) : null; },
+  paintRects:function(){ var PR = paintRectsMap().rects, out = {}; Object.keys(PR).forEach(function(k){ out[k] = Object.assign({}, PR[k]); }); return out; },
   setBounds:function(id, b){ var e = S.scene && S.scene.element(id); if (!e) return null; pushUndo(); applyBounds(e, b); render(); return Object.assign({}, e.bounds); },
   undo:undo, redo:redo,
   render:render

@@ -542,6 +542,230 @@ try {
   console.log("      " + treeReport.join("  "));
   await page.screenshot({ path: path.join(OUT, "06-tree-800.png") });
 
+  /* ============ 12b. 界面几何 = 画出来的矩形（含整串位移与 scale） ============ */
+  /* 选框 / 手柄 / 命中 / 状态行读数 / 拖动 / 缩放全走渲染器那一份 paintedRect；
+     bounds 仍然只是写回 config 的真值。 */
+  console.log("\n=== 12b. 选框与拖动按「画出来的矩形」（不是 bounds） ===");
+  const overlayBlueBox = () => page.evaluate(() => {
+    const ov = document.getElementById("overlay");
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const d = ov.getContext("2d").getImageData(0, 0, ov.width, ov.height).data;
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (let y = 0; y < ov.height; y++) for (let x = 0; x < ov.width; x++) {
+      const p = (y * ov.width + x) * 4;
+      if (d[p + 2] > 180 && d[p] < 140 && d[p + 1] > 120) {   // 选框蓝 #4ea8ff
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      }
+    }
+    return { x0: x0 / dpr, y0: y0 / dpr, x1: (x1 + 1) / dpr, y1: (y1 + 1) / dpr, empty: x1 < x0 };
+  });
+  {
+    const SEC = "timeDigit:seconds.high";
+    await page.evaluate((id) => {
+      const S = window.CorosFaceStudio.state;
+      S.styleOverrides[id] = Object.assign({}, S.styleOverrides[id], { scale: 2 });
+      window.CorosFaceStudio.select([id]);
+      window.CorosFaceStudio.render();
+    }, SEC);
+    await new Promise((r) => setTimeout(r, 300));
+    const g0 = await page.evaluate((id) => ({
+      bounds: window.CorosFaceStudio.elementBounds(id),
+      painted: window.CorosFaceStudio.paintedRect(id),
+      status: document.getElementById("status").textContent.replace(/\s+/g, " "),
+      panel: Array.from(document.querySelectorAll("#propsWrap input[type=number]")).slice(0, 2).map((n) => n.value),
+      pairExpect: (() => {
+        const a = window.CorosFaceStudio.elementBounds("timeDigit:seconds.high");
+        const b = window.CorosFaceStudio.elementBounds("timeDigit:seconds.low");
+        const s = 2, k = 1 - s;
+        const gx = (Math.min(a.x, b.x) + Math.max(a.x + a.w, b.x + b.w)) / 2;
+        const gy = (Math.min(a.y, b.y) + Math.max(a.y + a.h, b.y + b.h)) / 2;
+        return { x: Math.round(a.x + (gx - a.x) * k), y: Math.round(a.y + (gy - a.y) * k), w: a.w * s, h: a.h * s };
+      })(),
+    }), SEC);
+    check("放大 2× 的字形：画出来的矩形 = 位置按「对心 ×scale」展开、尺寸 ×scale",
+      (() => {
+        const a = g0.bounds;
+        return Math.abs(g0.painted.w - a.w * 2) < 0.01 && Math.abs(g0.painted.h - a.h * 2) < 0.01
+          && Math.abs(g0.painted.x - g0.pairExpect.x) <= 1 && Math.abs(g0.painted.y - g0.pairExpect.y) <= 1;
+      })(),
+      JSON.stringify(g0.painted) + " vs 期望 " + JSON.stringify(g0.pairExpect) + "（bounds " + JSON.stringify(g0.bounds) + "）");
+    check("状态行 / 属性面板报的是画出来的 X/Y/W/H",
+      new RegExp("x " + Math.round(g0.painted.x) + " ").test(g0.status)
+      && Math.abs(Number(g0.panel[0]) - g0.painted.x) < 0.5 && Math.abs(Number(g0.panel[1]) - g0.painted.y) < 0.5,
+      `status="${g0.status.slice(0, 90)}" panel=${g0.panel.join(",")}`);
+
+    // 选框贴住画出来的矩形（描边 2px，允许 ±2）
+    const z0 = (await state()).zoom;
+    const boxSig = await page.evaluate((id) => {
+      const pr = window.CorosFaceStudio.paintRects()[id];
+      const z = window.CorosFaceStudio.state.zoom;
+      return { x0: pr.x * z, y0: pr.y * z, x1: (pr.x + pr.w) * z, y1: (pr.y + pr.h) * z };
+    }, SEC);
+    const bb = await overlayBlueBox();
+    check("选框 = 画出来的矩形（描边 2px + 像素取整，容差 3px）",
+      !bb.empty && Math.abs(bb.x0 - boxSig.x0) <= 3 && Math.abs(bb.y0 - boxSig.y0) <= 3
+      && Math.abs(bb.x1 - boxSig.x1) <= 3 && Math.abs(bb.y1 - boxSig.y1) <= 3,
+      `选框 ${JSON.stringify(bb)} / 画出来 ${JSON.stringify(boxSig)}`);
+    const boundsSig = await page.evaluate((id) => {
+      const b = window.CorosFaceStudio.elementBounds(id);
+      const z = window.CorosFaceStudio.state.zoom;
+      return { w: b.w * z };
+    }, SEC);
+    check("选框不再是 bounds 的宽度（旧口径会差一倍）",
+      Math.abs((bb.x1 - bb.x0) - boundsSig.w) > 4,
+      `选框宽 ${(bb.x1 - bb.x0).toFixed(1)}px vs bounds 宽 ${boundsSig.w.toFixed(1)}px`);
+
+    // 拖动：鼠标 (+40,+20) → 画面也是 (+40,+20)；⌥ 绕开吸附
+    const f0 = await page.evaluate((id) => {
+      const pr = window.CorosFaceStudio.paintRects()[id];
+      return { x: pr.x + pr.w / 2, y: pr.y + pr.h / 2 };
+    }, SEC);
+    const fromP = await toClient(f0.x, f0.y);
+    const toP = { x: fromP.x + 40 * z0, y: fromP.y + 20 * z0 };
+    const g1 = await page.evaluate((id) => window.CorosFaceStudio.paintedRect(id), SEC);
+    await dragMouse(fromP, toP, { alt: true });
+    await new Promise((r) => setTimeout(r, 250));
+    const g2 = await page.evaluate((id) => window.CorosFaceStudio.paintedRect(id), SEC);
+    const b2 = await page.evaluate((id) => window.CorosFaceStudio.elementBounds(id), SEC);
+    check("拖动带 scale 的元素：画面位移 == 鼠标位移（±1px 取整）",
+      Math.abs(g2.x - g1.x - 40) <= 1 && Math.abs(g2.y - g1.y - 20) <= 1,
+      `画面 Δ=(${(g2.x - g1.x).toFixed(1)},${(g2.y - g1.y).toFixed(1)}) 鼠标 Δ=(40,20)`);
+    check("在组里：bounds 位移小于画面位移（整串位移被重算，所以必须反解）",
+      Math.abs(b2.x - g0.bounds.x - 40) > 4 && (b2.x - g0.bounds.x) > 0,
+      `bounds Δx=${(b2.x - g0.bounds.x).toFixed(1)} vs 画面 Δx=${(g2.x - g1.x).toFixed(1)}`);
+
+    // 尺寸：SE 手柄 +30/+16（只有 rect 类元素有尺寸键；树里第一个有 rect 键的即可）
+    const METRIC = await page.evaluate(() => {
+      const S = window.CorosFaceStudio.state;
+      const el = S.scene.elements.filter((e) => (e.rectKeys || []).length && e.kind !== "background")[0];
+      return el ? el.id : null;
+    });
+    await page.evaluate((id) => {
+      const S = window.CorosFaceStudio.state;
+      if (!id || !S.scene.element(id)) return;
+      S.styleOverrides[id] = Object.assign({}, S.styleOverrides[id], { scale: 1.5 });
+      window.CorosFaceStudio.select([id]);
+      window.CorosFaceStudio.render();
+    }, METRIC);
+    await new Promise((r) => setTimeout(r, 300));
+    const m1 = METRIC ? await page.evaluate((id) => window.CorosFaceStudio.paintedRect(id), METRIC) : null;
+    if (m1) {
+      const hf = await toClient(m1.x + m1.w, m1.y + m1.h);
+      const ht = { x: hf.x + 30 * z0, y: hf.y + 16 * z0 };
+      await dragMouse(hf, ht, { alt: true });
+      await new Promise((r) => setTimeout(r, 250));
+      const m2 = await page.evaluate((id) => window.CorosFaceStudio.paintedRect(id), METRIC);
+      check("SE 手柄缩放：画面上的尺寸跟着鼠标走（±3px）",
+        Math.abs((m2.w - m1.w) - 30) <= 3 && Math.abs((m2.h - m1.h) - 16) <= 3,
+        `${METRIC} 画面 Δ=(${(m2.w - m1.w).toFixed(1)},${(m2.h - m1.h).toFixed(1)}) 鼠标 Δ=(30,16)`);
+    } else {
+      check("SE 手柄缩放：画面上的尺寸跟着鼠标走", false, "这棵树里没有带 rect 键的元素");
+    }
+    await page.screenshot({ path: path.join(OUT, "13-geometry-painted.png") });
+    await page.evaluate((ids) => {
+      const S = window.CorosFaceStudio.state;
+      ids.forEach((id) => { delete S.styleOverrides[id]; });
+      window.CorosFaceStudio.select([]);
+      window.CorosFaceStudio.render();
+    }, [SEC, METRIC]);
+    await new Promise((r) => setTimeout(r, 250));
+  }
+
+  /* ============ 12c. 可开启的控件：启用 → 关闭 → 再启用 ============ */
+  console.log("\n=== 12c. 「可开启的控件」是真开关列表（启用之后能关回去） ===");
+  {
+    const listSnap = () => page.evaluate(() => {
+      const S = window.CorosFaceStudio.state;
+      return {
+        cfg: S.configByTree[S.tree],
+        added: JSON.stringify(S.added[S.tree] || {}),
+        addItems: JSON.stringify(S.addItems[S.tree] || {}),
+        on: Array.from(document.querySelectorAll("#listWrap .row.on")).map((r) => r.textContent.replace(/\s+/g, " ").trim()),
+        off: document.querySelectorAll("#listWrap .row.off").length,
+        head: (Array.from(document.querySelectorAll("#listWrap .group h3")).map((h) => h.textContent).filter((t) => /可开启/.test(t))[0] || ""),
+      };
+    });
+    const before = await listSnap();
+    check("区块标题写明「已启用 n / 未启用 m」",
+      /可开启的控件 · 已启用 \d+ \/ 未启用 \d+/.test(before.head), before.head);
+    const pick = await page.evaluate(() => {
+      const btn = document.querySelector('#listWrap .row.off button[data-act="enable"]');
+      if (!btn) return null;
+      const row = btn.closest(".row");
+      const info = { itemId: btn.dataset.add, label: row.querySelector(".rLabel").textContent };
+      btn.click();
+      return info;
+    });
+    if (!pick) {
+      check("点「启用」写入 config 并变成「已启用 + 关闭」", false, "这棵树没有可开启项");
+    } else {
+      await new Promise((r) => setTimeout(r, 1600));
+      const on = await listSnap();
+      check("点「启用」：写进 config、进 S.added/S.addItems、列表里变「已启用」+「关闭」",
+        on.on.length === 1 && /已启用/.test(on.on[0]) && /关闭/.test(on.on[0])
+        && on.off === before.off - 1 && on.cfg !== before.cfg
+        && Object.keys(JSON.parse(on.addItems)).length === 1,
+        `on=${JSON.stringify(on.on)} off ${before.off}->${on.off} addItems=${on.addItems}`);
+      const closedEl = await page.evaluate(() => {
+        const btn = document.querySelector('#listWrap .row.on button[data-act="disable"]');
+        if (!btn) return null;
+        btn.click();
+        return btn.dataset.el;
+      });
+      await new Promise((r) => setTimeout(r, 1800));
+      const off = await listSnap();
+      check("点「关闭」：config 逐字节回到原样，S.added / S.addItems 都清干净，回到「未启用」",
+        closedEl && off.cfg === before.cfg && off.added === before.added && off.addItems === before.addItems
+        && off.on.length === 0 && off.off === before.off,
+        `cfg 一致=${off.cfg === before.cfg} added=${off.added} on=${JSON.stringify(off.on)} off=${off.off}`);
+      // ⌘Z 撤销「关闭」→ 回到已启用；⇧⌘Z 重做 → 又回到关闭
+      await page.evaluate(() => document.getElementById("stage").focus());
+      await page.keyboard.down("Meta"); await page.keyboard.press("z"); await page.keyboard.up("Meta");
+      await new Promise((r) => setTimeout(r, 1600));
+      const undone = await listSnap();
+      check("⌘Z 撤销「关闭」：回到已启用且 config 与刚启用时一致",
+        undone.cfg === on.cfg && undone.on.length === 1, `on=${JSON.stringify(undone.on)}`);
+      await page.keyboard.down("Meta"); await page.keyboard.down("Shift");
+      await page.keyboard.press("z");
+      await page.keyboard.up("Shift"); await page.keyboard.up("Meta");
+      await new Promise((r) => setTimeout(r, 1600));
+      const redone = await listSnap();
+      check("⇧⌘Z 重做：又回到关闭（config 与关闭时一致）",
+        redone.cfg === off.cfg && redone.on.length === 0, `on=${JSON.stringify(redone.on)}`);
+      // 再启用一次：结果与第一次逐字节相同
+      const again = await page.evaluate(() => {
+        const btn = document.querySelector('#listWrap .row.off button[data-act="enable"]');
+        if (!btn) return null;
+        btn.click();
+        return btn.dataset.add;
+      });
+      await new Promise((r) => setTimeout(r, 1600));
+      const on2 = await listSnap();
+      check("再启用：config 与第一次启用后逐字节相同（往返回到同一状态）",
+        !!again && on2.cfg === on.cfg && on2.addItems === on.addItems,
+        `item=${again} cfg 一致=${on2.cfg === on.cfg}`);
+      // 「已启用」与「已隐藏」是两个维度：隐藏后显示「已隐藏」，但仍是已启用
+      await page.evaluate(() => {
+        const S = window.CorosFaceStudio.state;
+        const id = Object.keys(S.addItems[S.tree] || {})[0];
+        S.visibility[id] = false;
+        window.CorosFaceStudio.render();
+      });
+      await new Promise((r) => setTimeout(r, 300));
+      const hid = await listSnap();
+      check("已启用 + 已隐藏 两个标签同时在（隐藏是另一个维度）",
+        hid.on.length === 1 && /已启用/.test(hid.on[0]) && /已隐藏/.test(hid.on[0]), JSON.stringify(hid.on));
+      check("工程 JSON 里带上开关映射（往返/导出都用得上）",
+        /"addItems"/.test(JSON.stringify(await page.evaluate(() => window.CorosFaceStudio.getProject()))));
+      await page.screenshot({ path: path.join(OUT, "14-addable-toggle.png") });
+      await page.evaluate(() => {
+        const S = window.CorosFaceStudio.state;
+        Object.keys(S.addItems[S.tree] || {}).forEach((id) => { delete S.visibility[id]; });
+        window.CorosFaceStudio.render();
+      });
+    }
+  }
+
   /* ============ 13. LARGE (compiled) ============ */
   console.log("\n=== LARGE-5d53f245.zip (compiled) ===");
   await page.$eval("#fileInput", (n) => { n.value = ""; });

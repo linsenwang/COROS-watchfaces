@@ -761,21 +761,26 @@
    *
    * Returns {partId: {x, y}} group centres, or null when nothing is scaled.
    */
-  function scaledGlyphGroups(elements, styleOverrides) {
-    // 分组口径：**整串**一组。时分四个字形 + 它们中间的冒号一起绕"整串中心"展开，
-    // 而不是每对各绕各的 —— 否则时分之间的空隙会按 (scale-1)×间隙 塌掉（2× 时直接重叠，
-    // 冒号也被数字压住）。秒（如果存在）自成一组，因为它不在这一串里。
-    function runKey(el) {
-      if (el.kind === "timeSeparator") return /complication/i.test(el.id) ? null : "timeRun";
-      if (el.kind === "timeDigit") {
-        return (el.partId === "hours" || el.partId === "minutes") ? "timeRun" : ("part:" + el.partId);
-      }
-      return null;
+  /**
+   * 元素属于哪一串。分组口径：**整串**一组 —— 时分四个字形 + 它们中间的冒号一起绕
+   * "整串中心"展开，而不是每对各绕各的（否则时分之间的空隙会按 (scale-1)×间隙 塌掉，
+   * 2× 时直接重叠、冒号也被数字压住）。秒（如果存在）自成一组，因为它不在这一串里。
+   * 界面几何（paintedRect / 拖动反解）与绘制共用这一处判断。
+   */
+  function runKeyOf(el) {
+    if (!el) return null;
+    if (el.kind === "timeSeparator") return /complication/i.test(el.id) ? null : "timeRun";
+    if (el.kind === "timeDigit") {
+      return (el.partId === "hours" || el.partId === "minutes") ? "timeRun" : ("part:" + el.partId);
     }
+    return null;
+  }
+
+  function scaledGlyphGroups(elements, styleOverrides) {
     var scaled = {}, groupScale = {};
     for (var i = 0; i < elements.length; i++) {
       var el = elements[i];
-      var key = runKey(el);
+      var key = runKeyOf(el);
       if (!key) continue;
       var st = styleOverrides[el.id] || {};
       if (st.scale == null || Math.abs(st.scale - 1) < 1e-6) continue;
@@ -788,7 +793,7 @@
       var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, n = 0;
       for (var j = 0; j < elements.length; j++) {
         var other = elements[j];
-        if (runKey(other) !== key) continue;
+        if (runKeyOf(other) !== key) continue;
         var b = other.bounds;
         minX = Math.min(minX, b.x); minY = Math.min(minY, b.y);
         maxX = Math.max(maxX, b.x + b.w); maxY = Math.max(maxY, b.y + b.h);
@@ -824,9 +829,7 @@
     // 时分中间的冒号：位置在它自己的 draw 里按"画出来的"时分字形算（和导出的推导一致），
     // 所以不参与整体平移（整串包围盒里仍然算它一份）。
     if (el.kind === "timeSeparator" && !/complication/i.test(el.id)) return none;
-    var key = el.kind === "timeSeparator"
-      ? (/complication/i.test(el.id) ? null : "timeRun")
-      : (el.kind === "timeDigit" ? ((el.partId === "hours" || el.partId === "minutes") ? "timeRun" : ("part:" + el.partId)) : null);
+    var key = runKeyOf(el);
     if (!key) return none;
     var g = groups[key];
     if (!g) return none;
@@ -837,6 +840,149 @@
     // 取整：导出写回 config 的 {x,y} 是整数（formatPos 会 round），预览必须落在同一
     // 个整数像素上，否则放大后的字会差 0.5px、笔画边缘对不上。
     return { x: Math.round((g.x - el.bounds.x) * k), y: Math.round((g.y - el.bounds.y) * k) };
+  }
+
+  /**
+   * 时分之间那个冒号**画出来**的矩形。位置 = "画出来的"时个位右缘 与 分十位左缘 的中点，
+   * 尺寸 = 自身格子 × 整串倍数 —— 预览的 draw、导出侧推出同一个中点、界面的选框，
+   * 三处共用这一份推导。
+   */
+  function timeColonRect(el, elements, groups, styleOverrides) {
+    var b = el.bounds, ov = styleOverrides || {};
+    var key = runKeyOf(el);
+    var grp = groups && key ? groups[key] : null;
+    var raw = ov[el.id] || {};
+    var k = raw.scale == null ? ((grp && grp.scale) || 1) : Number(raw.scale);
+    if (!isFinite(k) || k <= 0) k = 1;
+    var w = b.w * k, h = b.h * k;
+    var hl = null, mh = null;
+    (elements || []).forEach(function (e) {
+      if (e.kind !== "timeDigit") return;
+      if (e.partId === "hours" && e.slot === "low") hl = e;
+      if (e.partId === "minutes" && e.slot === "high") mh = e;
+    });
+    if (!hl || !mh || !groups) return { x: b.x, y: b.y, w: w, h: h };
+    var a = paintedRect(hl, groups, ov, elements), m = paintedRect(mh, groups, ov, elements);
+    var cx = (a.x + a.w + m.x) / 2;
+    var cy = ((a.y + a.h / 2) + (m.y + m.h / 2)) / 2;
+    return { x: Math.round(cx - w / 2), y: Math.round(cy - h / 2), w: w, h: h };
+  }
+
+  /**
+   * 元素在画布上**实际画出来**的矩形 —— 界面上的选框 / 手柄 / 命中 / 拖动 / 读数全部读
+   * 它，是界面几何的唯一口径；写回 config 的真值仍然是 `el.bounds`。
+   *
+   *   有 *_pos 键的（时/分/秒字形、图标…）：以 bounds 左上角为锚点，尺寸 × 元素自身的
+   *     scale（没有就继承整串倍数），再加整串位移；
+   *   有 *_rect 键的（数值/日期/控件槽/自动对齐时间…）：导出侧本来就是「W/H × scale、
+   *     中心不动」重写 rect，预览也把格子居中放大 —— 同一个中心、同一份尺寸。
+   *
+   * 没有任何 scale 时它与 `el.bounds` 完全相等（1× 的行为一字不改）。
+   */
+  function paintedRect(el, groups, styleOverrides, elements) {
+    if (!el || !el.bounds) return null;
+    var ov = styleOverrides || {};
+    if (el.kind === "timeSeparator" && !/complication/i.test(el.id)) return timeColonRect(el, elements, groups, ov);
+    var b = el.bounds;
+    var key = runKeyOf(el);
+    var grp = key && groups ? groups[key] : null;
+    var raw = ov[el.id] || {};
+    var s = raw.scale == null ? ((grp && grp.scale) || 1) : Number(raw.scale);
+    if (!isFinite(s) || s <= 0) s = 1;
+    if ((el.rectKeys || []).length) {
+      var cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+      return { x: cx - (b.w * s) / 2, y: cy - (b.h * s) / 2, w: b.w * s, h: b.h * s };
+    }
+    var sh = key && groups ? glyphGroupShift(el, groups, ov) : null;
+    return { x: b.x + (sh ? sh.x : 0), y: b.y + (sh ? sh.y : 0), w: b.w * s, h: b.h * s };
+  }
+
+  /** 一份 {id: 画出来的矩形} + 分组表：选框、手柄、命中、框选、吸附、对齐、约束共用。 */
+  function paintRects(scene, styleOverrides) {
+    var ov = styleOverrides || {};
+    var elements = scene && scene.elements ? scene.elements : null;
+    var groups = elements ? scaledGlyphGroups(elements, ov) : null;
+    var rects = {};
+    if (elements) elements.forEach(function (el) { rects[el.id] = paintedRect(el, groups, ov, elements); });
+    return { groups: groups, rects: rects };
+  }
+
+  /**
+   * `els` 整体平移 t 之后，锚点元素（els[0]）画出来的位置相对移动了多少。
+   * 临时改 bounds 试算，试完立刻还原 —— 用的是同一套分组/位移，不另写一份公式。
+   */
+  function paintMeasure(els, anchor, elements, styleOverrides, t, fromBounds) {
+    var saved = els.map(function (el) {
+      var from = fromBounds && fromBounds.get ? fromBounds.get(el.id) : null;
+      return { el: el, x: el.bounds.x, y: el.bounds.y,
+               bx: from ? from.x : el.bounds.x, by: from ? from.y : el.bounds.y };
+    });
+    saved.forEach(function (s) { s.el.bounds.x = s.bx + t.x; s.el.bounds.y = s.by + t.y; });
+    var out;
+    try {
+      var sh = glyphGroupShift(anchor, scaledGlyphGroups(elements, styleOverrides), styleOverrides);
+      out = { x: t.x + (sh ? sh.x : 0), y: t.y + (sh ? sh.y : 0) };
+    } finally {
+      saved.forEach(function (s) { s.el.bounds.x = s.x; s.el.bounds.y = s.y; });
+    }
+    return out;
+  }
+
+  /**
+   * 反解：想让 `els` 这一组元素**画出来**的矩形整体移动 want（以 els[0] 为准），bounds 要
+   * 一起平移多少 —— 界面拖动/缩放的唯一反解。必须按"整个选区一起动"来解：整串一起动时
+   * 组心跟着动，位移几乎不变（斜率 1）；只拖一个字形 / 组里还有不跟着动的成员（时分之间的
+   * 冒号就是）时组心只走一部分，bounds 加 Δ 画面上就走不准，必须靠这个反解补回来。
+   * `fromBounds`（Map: elementId -> {x,y}）是本次手势的起点：拖动过程中 bounds 已经在动，
+   * 不给起点就会把"增量"当成基准、逐帧累积漂移。1× / 不在组里时退化成直接加 want。
+   */
+  function boundsDeltaForPaintedMove(scene, els, want, styleOverrides, fromBounds) {
+    var ov = styleOverrides || {};
+    var elements = scene && scene.elements ? scene.elements : null;
+    var anchor = els && els[0];
+    if (!anchor || !elements || !runKeyOf(anchor)) return { x: want.x, y: want.y };
+    var base = paintMeasure(els, anchor, elements, ov, { x: 0, y: 0 }, fromBounds);
+    var delta = function (t) {
+      var m = paintMeasure(els, anchor, elements, ov, t, fromBounds);
+      return { x: m.x - base.x, y: m.y - base.y };
+    };
+    // 位移随 bounds 增量线性变化（取整之外），先用斜率做一步 Newton，再迭代收掉取整误差
+    var probe = delta({ x: 8, y: 8 });
+    var kx = probe.x / 8, ky = probe.y / 8;
+    if (!isFinite(kx) || Math.abs(kx) < 1e-6) kx = 1;
+    if (!isFinite(ky) || Math.abs(ky) < 1e-6) ky = 1;
+    var t = { x: want.x / kx, y: want.y / ky };
+    for (var i = 0; i < 8; i++) {
+      var got = delta(t);
+      var ex = want.x - got.x, ey = want.y - got.y;
+      if (Math.abs(ex) < 0.01 && Math.abs(ey) < 0.01) break;
+      t.x += ex / kx; t.y += ey / ky;
+    }
+    return t;
+  }
+
+  /**
+   * 反解：想让一个元素**画出来**的矩形变成 target，bounds 该写什么（位置按上面的整体反解，
+   * 尺寸 = target 尺寸 ÷ scale）。界面 W/H 输入框、对齐、分布、约束后的回写都用它。
+   */
+  function boundsForPaintedRect(scene, el, target, styleOverrides) {
+    var ov = styleOverrides || {};
+    var elements = scene && scene.elements ? scene.elements : null;
+    var key = runKeyOf(el);
+    var groups = elements ? scaledGlyphGroups(elements, ov) : null;
+    var grp = key && groups ? groups[key] : null;
+    var raw = ov[el.id] || {};
+    var s = raw.scale == null ? ((grp && grp.scale) || 1) : Number(raw.scale);
+    if (!isFinite(s) || s <= 0) s = 1;
+    var w = target.w / s, h = target.h / s;
+    if ((el.rectKeys || []).length) {
+      // rect 类：导出按「中心不动」放大，反解同样保中心
+      return { x: target.x + target.w / 2 - w / 2, y: target.y + target.h / 2 - h / 2, w: w, h: h };
+    }
+    if (!elements) return { x: target.x, y: target.y, w: w, h: h };
+    var p0 = paintedRect(el, groups, ov, elements) || el.bounds;
+    var t = boundsDeltaForPaintedMove(scene, [el], { x: target.x - p0.x, y: target.y - p0.y }, ov);
+    return { x: el.bounds.x + t.x, y: el.bounds.y + t.y, w: w, h: h };
   }
 
   /**
@@ -898,7 +1044,10 @@
    * Pass the same `visibility` map you draw with so hidden elements (status
    * icons the firmware only shows in one state) are not hit.
    */
-  Scene.prototype.hitTest = function (x, y, visibility) {
+  Scene.prototype.hitTest = function (x, y, visibility, styleOverrides) {
+    // 命中判定也走"画出来的矩形"：放大后的字形画在哪，点哪就该选中它（1× 时与 bounds 相同）
+    var pr = paintRects(this, styleOverrides);
+    var rect = function (el) { return pr.rects[el.id] || el.bounds; };
     var hits = this.elements.filter(function (el) {
       var override = visibility ? visibility[el.id] : undefined;
       var visible =
@@ -906,11 +1055,11 @@
         : override === false ? false
         : el.defaultVisible !== false;
       if (!visible) return false;
-      var b = el.bounds;
+      var b = rect(el);
       return b.w > 0 && b.h > 0 && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
     });
     hits.sort(function (a, b) {
-      return a.bounds.w * a.bounds.h - b.bounds.w * b.bounds.h;
+      return rect(a).w * rect(a).h - rect(b).w * rect(b).h;
     });
     return hits[0] || null;
   };
@@ -1500,38 +1649,12 @@
                 style: {},
                 draw: function (ctx, state) {
                   // 冒号属于整串：位置 = "画出来的" 时个位右缘 与 分十位左缘 的中点，
-                  // 尺寸 = 自身格子×整串倍数。导出的包里由烘焙过的 colon_icon 承担同样的
-                  // 尺寸、并由 config 里（已经是整串展开后的）位置推出同一个中点，所以两条
-                  // 路径落到同一像素。
-                  var ov = (state && state.styleOverrides) || {};
-                  var groups = state && state.glyphGroups;
-                  var b = this.bounds;
-                  var st = state ? styleOf(state, this) : {};
-                  var grp = groups ? groups["timeRun"] : null;
-                  var k = st.scale == null ? ((grp && grp.scale) || 1) : Number(st.scale);
-                  if (!isFinite(k) || k <= 0) k = 1;
-                  var pick = function (part, slot) {
-                    return state && state.scene ? state.scene.elements.filter(function (e) {
-                      return e.kind === "timeDigit" && e.partId === part && e.slot === slot;
-                    })[0] : null;
-                  };
-                  var hl = pick("hours", "low"), mh = pick("minutes", "high");
-                  if (hl && mh && groups) {
-                    var drawn = function (el) {
-                      var sh = glyphGroupShift(el, groups, ov);
-                      var own = ov[el.id] || {};
-                      var kk = own.scale == null ? ((grp && grp.scale) || 1) : Number(own.scale);
-                      if (!isFinite(kk) || kk <= 0) kk = 1;
-                      return { x: el.bounds.x + sh.x, y: el.bounds.y + sh.y, w: el.bounds.w * kk, h: el.bounds.h * kk };
-                    };
-                    var a = drawn(hl), m = drawn(mh);
-                    var w = b.w * k, h = b.h * k;
-                    var cx = (a.x + a.w + m.x) / 2;
-                    var cy = ((a.y + a.h / 2) + (m.y + m.h / 2)) / 2;
-                    ctx.drawImage(this.image, Math.round(cx - w / 2), Math.round(cy - h / 2), w, h);
-                    return;
-                  }
-                  ctx.drawImage(this.image, b.x, b.y, b.w * k, b.h * k);
+                  // 尺寸 = 自身格子×整串倍数。推导只有一处（timeColonRect），界面选框与
+                  // 导出的烘焙都用它；导出的包里由烘焙过的 colon_icon 承担同样的尺寸、并由
+                  // config 里（已经是整串展开后的）位置推出同一个中点，所以两条路径落到同一像素。
+                  var elements = state && state.scene ? state.scene.elements : null;
+                  var r = timeColonRect(this, elements, state && state.glyphGroups, (state && state.styleOverrides) || {});
+                  ctx.drawImage(this.image, r.x, r.y, r.w, r.h);
                 }
               });
             }
@@ -2744,6 +2867,11 @@
     /** 绝对定位字形组的整体缩放（宿主逐元素绘制时用；scene.draw 内部已处理）。 */
     fixedGlyphGroups: scaledGlyphGroups,
     glyphGroupShift: glyphGroupShift,
+    /** 界面几何的唯一口径：画出来的矩形（含整串位移与 style scale）+ 它的反解。 */
+    paintedRect: paintedRect,
+    paintRects: paintRects,
+    boundsForPaintedRect: boundsForPaintedRect,
+    boundsDeltaForPaintedMove: boundsDeltaForPaintedMove,
     parseWatchfaceConfigText: parseWatchfaceConfigText,
     parseConfigPos: parseConfigPos,
     parseConfigRect: parseConfigRect,
