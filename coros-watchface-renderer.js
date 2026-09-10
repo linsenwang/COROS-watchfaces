@@ -666,6 +666,27 @@
   }
 
   /**
+   * 精灵字形按 scale 放大：**导出器烘焙字形 PNG 时用的是同一段代码**，所以预览看到的
+   * 那张图就是写进压缩包的那张（放大一次、之后两边都 1:1 绘制）——和 fontFamily 走
+   * makeTextCell 是同一个道理。结果按 (图, 尺寸) 缓存。
+   */
+  var spriteCellCache = new WeakMap();
+  function scaleSpriteCell(image, w, h) {
+    var cw = Math.max(1, Math.round(w)), ch = Math.max(1, Math.round(h));
+    var bySize = spriteCellCache.get(image);
+    if (!bySize) { bySize = {}; spriteCellCache.set(image, bySize); }
+    var key = cw + "x" + ch;
+    if (bySize[key]) return bySize[key];
+    var canvas = document.createElement("canvas");
+    canvas.width = cw; canvas.height = ch;
+    var ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(image, 0, 0, cw, ch);
+    bySize[key] = canvas;
+    return canvas;
+  }
+
+  /**
    * Measures the ink box of the `/` separator so the element can be sized by
    * ink height rather than by em size (which is font dependent).  The
    * ascent/descent pair is also returned so the caller can centre the *ink*
@@ -789,7 +810,9 @@
     var s = raw.scale == null ? 1 : Number(raw.scale);
     if (!isFinite(s) || Math.abs(s - 1) < 1e-6) return none;
     var k = 1 - s;
-    return { x: (g.x - el.bounds.x) * k, y: (g.y - el.bounds.y) * k };
+    // 取整：导出写回 config 的 {x,y} 是整数（formatPos 会 round），预览必须落在同一
+    // 个整数像素上，否则放大后的字会差 0.5px、笔画边缘对不上。
+    return { x: Math.round((g.x - el.bounds.x) * k), y: Math.round((g.y - el.bounds.y) * k) };
   }
 
   /**
@@ -1087,13 +1110,13 @@
           cells.push({ info: info, digit: digit });
         }
         if (separator) {
-          var sepSize = sourceSize(separator.image);
+          var sepCell = glyphCell(separator.image, ":", glyphStyle);
           cells.push({
             info: {
-              image: separator.image,
-              w: sepSize.width * glyphStyle.scale,
-              h: sepSize.height * glyphStyle.scale,
-              advance: sepSize.width * glyphStyle.scale
+              image: sepCell.image,
+              w: sepCell.w,
+              h: sepCell.h,
+              advance: sepCell.w
             },
             digit: null,
             isSeparator: true
@@ -1120,7 +1143,9 @@
           // of the glyph `1`.  Real values: 20 @240, 30 @280, 70 @800.
           var advance = info.w;
           if (digit === 1 && isFinite(digitOneXsize) && digitOneXsize > 0) {
-            advance = digitOneXsize * glyphStyle.scale;
+            // 取整：导出写回 config 的 autoalign_time_digit_one_real_xsize 是整数，
+            // 预览必须用同一个值，否则 "1" 的位置会和导出的手表差一两像素。
+            advance = Math.round(digitOneXsize * glyphStyle.scale);
           }
           raw.push({ info: info, digit: digit, advance: advance });
           natural += advance;
@@ -1147,13 +1172,19 @@
        * Builds one glyph cell.  With a font family set the glyph is rasterised
        * into **exactly the template cell size** (the same thing the exporter
        * bakes into the PNG), so preview and exported face agree by construction.
+       * Without a font family the sprite is pre-scaled by the same shared helper.
        */
       function glyphCell(image, text, glyphStyle) {
         var size = sourceSize(image);
-        var w = size.width * glyphStyle.scale;
-        var h = size.height * glyphStyle.scale;
+        // 缩放的格子取整：导出的字形 PNG 只能是整数尺寸，预览用同样的整数才能在
+        // 「烘焙放大」模式下逐像素对上（scale ≠ 1 时 32×1.3=41.6 → 42）。
+        var w = Math.round(size.width * glyphStyle.scale);
+        var h = Math.round(size.height * glyphStyle.scale);
         if (glyphStyle.fontFamily) {
           return { image: makeTextCell(text, w, h, glyphStyle), w: w, h: h };
+        }
+        if (w !== size.width || h !== size.height) {
+          return { image: scaleSpriteCell(image, w, h), w: w, h: h };
         }
         return { image: image, w: w, h: h };
       }
@@ -2649,6 +2680,8 @@
     readZipIndex: readZipIndex,
     crc32: crc32,
     renderTextCell: renderTextCell,
+    /** 精灵字形按 scale 放大（导出器烘焙同一张图，预览/手表才不会差几个像素）。 */
+    scaleSpriteCell: scaleSpriteCell,
     /** 绝对定位字形组的整体缩放（宿主逐元素绘制时用；scene.draw 内部已处理）。 */
     fixedGlyphGroups: scaledGlyphGroups,
     glyphGroupShift: glyphGroupShift,

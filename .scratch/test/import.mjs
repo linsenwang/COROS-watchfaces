@@ -53,6 +53,7 @@ function check(name, ok, detail) {
 }
 function fileUrl(p) { return "file://" + p.split("/").map(encodeURIComponent).join("/"); }
 function unzip(args) { return execFileSync("/usr/bin/unzip", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }); }
+function rectOf(s) { const m = /^\{(-?\d+),(-?\d+),(-?\d+),(-?\d+)/.exec(String(s || "")); return m ? { x0: +m[1], y0: +m[2], x1: +m[3], y1: +m[4] } : null; }
 
 /* ============================================================ in-page 工具 === */
 /* 以下三个函数被注入页面执行：渲染对比、亮墨掩码/IoU、区域带表。 */
@@ -553,27 +554,25 @@ try {
   });
   console.log("      隐藏写进 config 的键：" + verify.hidden.join("  "));
   console.log("      导出对话框的「无法导出」：" + verify.unexportable.join("、"));
-  // 导入隐藏了 CorosLink 的 seconds / complication 两层：几何与所有其他元素都必须逐像素
-  // 导出不会丢掉预览里的任何元素；像素上残留的差异只应是烘焙字形的抗锯齿边缘
-  // （预览是像素自身、导出是重新栅格化的 PNG 边缘），量级必须可以忽略。
-  const inkRatio = (t, n) => n / Math.max(1, t.both + (n === t.onlyBefore ? t.onlyBefore : 0));
+  // 导入隐藏了 CorosLink 的 seconds / complication 两层；导出侧把 seconds 的键清空、
+  // 把控件槽 12 组数值自己的键也清空（保留共用原点），所以导出包渲染出来应该与预览一致。
   check("导出没有丢掉预览里的任何元素（每棵树 onlyInPreview 为空）",
     verify.trees.length === 4 && verify.trees.every((t) => t.onlyInPreview.length === 0),
     verify.trees.map((t) => `${t.dir}:onlyInPreview=${t.onlyInPreview.length}`).join("  "));
   check("预览有、导出缺的像素可以忽略（每棵树 ≤ 墨迹的 1%）",
     verify.trees.every((t) => t.onlyBefore / (t.both + t.onlyBefore) <= 0.01),
     verify.trees.map((t) => `${t.dir}:${t.onlyBefore}px=${(100 * t.onlyBefore / (t.both + t.onlyBefore)).toFixed(2)}%`).join("  "));
-  check("只在导出侧出现的元素都是被隐藏的控件槽（complication:*）",
-    verify.trees.every((t) => t.onlyInExport.every((id) => /complication/i.test(id))),
-    verify.trees.map((t) => `${t.dir}:${t.onlyInExport.join(",") || "（无）"}`).join(" | "));
-  check("多出来的墨迹始终是少数（每棵树 onlyAfter < both）",
-    verify.trees.every((t) => t.onlyAfter > 0 && t.onlyAfter < t.both),
-    verify.trees.map((t) => `${t.dir}:onlyAfter=${t.onlyAfter}/${t.both}`).join("  "));
-  check("导出对话框把控件槽这条限制写进了「无法导出」（隐藏清不掉共用原点键 rect_control1_pos）",
-    verify.unexportable.some((u) => /complication/.test(u) && /rect_control1_pos/.test(u)),
-    verify.unexportable.filter((u) => /控件槽/.test(u)).join(" | ") || "(没写)");
-  check("逐树 IoU 只因控件槽而低于 0.97（≥0.83，四棵树都还在同一量级）",
-    verify.trees.every((t) => t.iou >= 0.83), verify.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join("  "));
+  check("导出侧不再出现被隐藏的控件槽（清空 12 组数值自己的键之后槽里什么都不画）",
+    verify.trees.every((t) => t.onlyInExport.length === 0),
+    verify.trees.map((t) => `${t.dir}:${t.onlyInExport.join(",") || "（无多出来的元素）"}`).join(" | "));
+  check("隐藏控件槽写进 config 的键覆盖 12 组数值（每棵树 ≥20 个 control_* 键）",
+    verify.hidden.every((h) => (h.match(/control_/g) || []).length >= 20 && /control_step_rect/.test(h) && /control_kcal_rect/.test(h)),
+    verify.hidden.map((h) => (h.match(/^([^:]+):(\d+)/) || ["", "?"])[1] + "→" + ((h.match(/control_/g) || []).length) + " 个").join("  "));
+  check("导入后的导出往返达到 ≥0.97（上一轮的 0.83–0.91 已补齐）",
+    verify.trees.every((t) => t.iou >= 0.97), verify.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join("  "));
+  check("「无法导出」清单里不再有控件槽隐藏这条（因为已经能真正隐藏）",
+    !verify.unexportable.some((u) => /rect_control1_pos/.test(u)),
+    verify.unexportable.join("、") || "(空)");
   const t800 = verify.trees.find((t) => t.dir === "watchface_800x800");
   check("800 树的校验表里含导入的 电量 / 卡路里",
     !!t800 && t800.els.indexOf("metric:battery") >= 0 && t800.els.indexOf("metric:calories") >= 0,
@@ -612,9 +611,16 @@ try {
     const s800 = cfgLine("watchface_800x800/config.txt", "time_second_high_pos");
     console.log(`      800: battery_level_rect=${b800}  kcal_rect=${k800}  time_hour_high_pos=${h800}`);
     console.log(`      240: battery_level_rect=${b240}   800 的秒十位（隐藏后）=${JSON.stringify(s800)}`);
-    check("导出的 800 配置里带上导入的数值与折回的时间键",
-      /^\{/.test(b800 || "") && /^\{/.test(k800 || "") && h800 === expPos.hourHigh,
-      `${b800} / ${k800} / ${h800} vs ${expPos.hourHigh}`);
+    // 导出走的是「放大烘焙」（默认）：rect 与绝对定位都要按 scale 落进 config，
+    // 但中心/组心必须和预览一致 —— 这里做一次轻量核对（完整核对在 scalebake.mjs）。
+    const b800r = rectOf(b800), preB = rectOf(after.cfg.batteryRect);
+    const centreOf = (r) => r ? [(r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2] : null;
+    check("导出的 800 配置里带上放大烘焙后的数值（1.3×，中心与预览一致）与时间键（2× 组重排）",
+      /^\{/.test(b800 || "") && /^\{/.test(k800 || "") && h800 === "{110,265}"
+        && centreOf(b800r) && centreOf(preB)
+        && Math.abs(centreOf(b800r)[0] - centreOf(preB)[0]) < 1e-9
+        && Math.abs(centreOf(b800r)[1] - centreOf(preB)[1]) < 1e-9,
+      `${b800}（预览 ${after.cfg.batteryRect}，中心 ${JSON.stringify(centreOf(b800r))}） / ${k800} / ${h800}`);
     check("被隐藏的秒（layerVisibility.seconds=false）在导出里被清空",
       s800 === "", JSON.stringify(s800));
     check("其他分辨率拿到按比例换算的自身版本（240 非空且与 800 不同）",

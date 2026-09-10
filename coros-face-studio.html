@@ -534,6 +534,7 @@ var S = {
   zoom:1, fitZoom:1,
   showCircle:true, showHidden:false, filter:"",
   syncAll:true,
+  bakeFontScale:true,        // 导出：把字号（缩放）烘进字形贴图（关掉=安全模式，按 1× 烘焙）
   edits:[],                  // 见文件末尾「编辑模型」说明
   undo:[], redo:[],
   drag:null, hover:null, marquee:null, guides:[], clip:null, userZoomed:false,
@@ -3199,8 +3200,83 @@ function helpHTML(){
 /* 导出流程：把 2a 的编辑模型翻成 config 写入 + 字形贴图重建。
  * 单一事实来源是每棵树的 configText（渲染器的 setElementBounds/patchConfig
  * 已经在编辑时就改好了），导出器只负责：
- *   颜色 -> 已有的 *_font_color 键；隐藏 -> 清空键；字体 -> 同尺寸重建 PNG。 */
+ *   颜色 -> 已有的 *_font_color 键；隐藏 -> 清空键；字体 -> 重建 PNG。
+ *
+ * 字号（scale ≠ 1）有两种模式：
+ *   放大烘焙（默认）：字形 PNG 按 cell×scale 放大（同文件夹、同文件名），同时把布局
+ *     一起改对 —— rect 类 W/H 绕原中心放大、绝对定位的高低位字形按整组重排、自动
+ *     对齐时间的「1」步进同倍数。固件按每个 PNG 的尺寸排布，所以这两件事必须同步。
+ *   安全模式：按 1× 烘焙、布局一点不动，放大的效果只留在预览里。 */
 var EXPORT_VERIFY_SIZE = 0;      // 0 = 用各树自身的尺寸
+
+/**
+ * rect 放大后的边长：围绕原中心，并保证放大后的 rect 中心仍落在**同一个像素**上
+ * （固件在 rect 里居中；原中心是整数就要偶数边长、是 x.5 就要奇数边长，否则整段会
+ * 平移半像素，笔画边缘就对不上了）。
+ */
+function scaledRectSpan(v0, scale, centre){
+  var want = Math.max(1, Math.round(v0 * scale));
+  var centreIsInt = Math.abs(centre - Math.round(centre)) < 1e-9;
+  if ((want % 2 === 0) !== centreIsInt) want += 1;
+  return want;
+}
+
+/**
+ * 放大烘焙：算出「导出侧」每棵树的 configText（不改用户正在编辑的设计）。
+ * 只处理 scale ≠ 1 的元素：
+ *   rect 类（metric/date/控件槽…）：W/H 按 scale 放大，围绕原中心；
+ *   绝对定位字形组（time_*_high/low_pos）：按 glyphGroupShift 同一套数学移动；
+ *   自动对齐时间：autoalign_time_digit_one_real_xsize 同倍数（渲染器布局用它）。
+ */
+async function buildScaleBakedTrees(scenes){
+  var out = { trees:{}, scenes:{}, baked:[], count:0 };
+  var dirs = Object.keys(scenes);
+  for (var i=0;i<dirs.length;i++){
+    var dir = dirs[i];
+    var src = scenes[dir];
+    if (!src) continue;
+    var scene = await CW.buildScene(S.pkg, dir, { configText: src.configText, complication: S.complication || undefined });
+    var groups = CW.fixedGlyphGroups(scene.elements, S.styleOverrides);
+    var scaleOf = function(el){ var st = S.styleOverrides[el.id] || {}; var v = st.scale == null ? 1 : Number(st.scale); return isFinite(v) && Math.abs(v-1) > 1e-6 ? v : 1; };
+    var touched = 0;
+    var digitOneScale = 1;
+    scene.elements.forEach(function(el){
+      var sc = scaleOf(el);
+      if (sc === 1) return;
+      var b = el.bounds;
+      if ((el.rectKeys || []).length){
+        // W/H 放大、中心不动（固件在 rect 里居中，格子变大 + rect 变大才对齐）
+        var cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+        var w = scaledRectSpan(b.w, sc, cx), h = scaledRectSpan(b.h, sc, cy);
+        var nx = Math.round(cx - w / 2), ny = Math.round(cy - h / 2);
+        CW.setElementBounds(scene, el.id, { x:nx, y:ny, w:w, h:h });
+        touched++;
+      }
+      if ((el.posKeys || []).length){
+        var sh = CW.glyphGroupShift(el, groups, S.styleOverrides);
+        if (sh.x || sh.y){
+          CW.setElementBounds(scene, el.id, { x: b.x + sh.x, y: b.y + sh.y });
+          touched++;
+        }
+      }
+      if (el.kind === "autoTime") digitOneScale = sc;
+      out.baked.push({ tree: dir, elementId: el.id, scale: sc, kind: el.kind,
+                       cell: el.font && el.font.folder && el.font.folder.files[0]
+                         ? el.font.folder.files[0].width + "×" + el.font.folder.files[0].height : null });
+    });
+    if (digitOneScale !== 1) {
+      var oneKey = scene.config.get("autoalign_time_digit_one_real_xsize");
+      if (oneKey != null && String(oneKey).trim() !== "") {
+        CW.setConfigValues(scene, { autoalign_time_digit_one_real_xsize: String(Math.round(Number(oneKey) * digitOneScale)) });
+        touched++;
+      }
+    }
+    out.trees[dir] = scene.configText;
+    out.scenes[dir] = scene;
+    if (touched) out.count++;
+  }
+  return out;
+}
 
 /** 颜色能不能导出：看该元素在本树里有没有 *_font_color 键。 */
 function colorHint(el){
@@ -3238,14 +3314,19 @@ async function ensureAllScenes(){
  * 旋转、不透明度、非 1× 缩放本来就列在「无法导出」里，如果把它们留在对比基准里，
  * IoU 会必然掉下来，反而掩盖真正的回归。排除项会在对话框里写清楚。
  */
-function projectExportableOverrides(overrides){
+function projectExportableOverrides(overrides, keepScale){
   var out = {}, dropped = [];
   Object.keys(overrides || {}).forEach(function(id){
     var o = overrides[id] || {};
     var p = Object.assign({}, o);
     if (p.rotation) { dropped.push(id + "·旋转"); delete p.rotation; }
     if (p.opacity != null && Math.abs(num(p.opacity,1) - 1) > 1e-6) { dropped.push(id + "·不透明度"); delete p.opacity; }
-    if (p.scale != null && Math.abs(num(p.scale,1) - 1) > 1e-6) { dropped.push(id + "·缩放"); p.scale = 1; }
+    if (p.scale != null && Math.abs(num(p.scale,1) - 1) > 1e-6) {
+      // 放大烘焙模式下 scale 会被烘进字形贴图（格子 + rect/位置一起改），所以它算
+      // 可导出、要留在基准里；安全模式下它只存在于预览，必须排除。
+      if (keepScale) p.scale = Number(p.scale);
+      else { dropped.push(id + "·缩放"); p.scale = 1; }
+    }
     if (p.letterSpacing != null && Math.abs(num(p.letterSpacing,0)) > 1e-6) {
       // 字距没有 config 键，烘焙也是逐格换像素（一格一个字，编码不了字距），而且它
       // 会改变整段数字的排版位置；留在基准里只会让 IoU 必然掉下来。
@@ -3299,8 +3380,13 @@ async function openExportDialog(){
     step("各树场景就绪");
     var index = await CW.readZipIndex(S.originalZip);
     step("读取原始 ZIP 索引（" + index.entries.length + " 个条目）");
+    // 放大烘焙：导出侧用「把 scale 落进 config」的文本与场景，预览基准仍用原设计
+    // （只是保留 scale 覆盖），这样校验比的才是「预览里的放大」vs「导出包的放大」。
+    var bakeScale = S.bakeFontScale !== false;
+    var bakedTrees = null;
+    if (bakeScale) { bakedTrees = await buildScaleBakedTrees(scenes); step("放大烘焙：算出导出侧几何（" + bakedTrees.count + " 棵树）"); }
     var beforeCanvases = {};
-    var projection = projectExportableOverrides(S.styleOverrides);
+    var projection = projectExportableOverrides(S.styleOverrides, bakeScale);
     var dirs = S.pkg.resolutions.map(function(r){ return r.dir; });
     dirs.forEach(function(dir){
       var sc = scenes[dir];
@@ -3315,15 +3401,20 @@ async function openExportDialog(){
     });
     console.log("[导出准备] 校验基准 = 可导出子集；已排除：" + (projection.dropped.length ? projection.dropped.join("、") : "无"));
     var input = {
-      index: index, trees: S.configByTree, originalConfigs: S.originalConfigs,
-      scenes: scenes, originalBounds: S.originalBounds,
+      index: index,
+      trees: bakedTrees ? Object.assign({}, S.configByTree, bakedTrees.trees) : S.configByTree,
+      originalConfigs: S.originalConfigs,
+      scenes: bakedTrees ? Object.assign({}, scenes, bakedTrees.scenes) : scenes,
+      originalBounds: S.originalBounds,
       styleOverrides: S.styleOverrides, visibility: S.visibility,
+      scaleBake: bakeScale, scaleBaked: bakedTrees ? bakedTrees.baked : [],
       hasCompiledBin: !!S.pkg.hasCompiledBin, treeOrder: dirs,
       faceName: (S.info && S.info.m_name) || S.zipName,
       time: frozenTime, values: frozenValues, beforeCanvases: beforeCanvases
     };
     step("导出前画布就绪");
-    S.exportCtx = { input: input, plan: null, result: null, verify: null, projectionDropped: projection.dropped };
+    S.exportCtx = { input: input, plan: null, result: null, verify: null,
+                    projectionDropped: projection.dropped, bakeScale: bakeScale };
     S.exportCtx.input.plan = CX.plan(input);
     step("生成方案：写入 " + S.exportCtx.input.plan.patched.length + " 棵树，无法导出 " + S.exportCtx.input.plan.unexportable.length + " 项");
     renderExportDialog();
@@ -3347,6 +3438,21 @@ function renderExportDialog(){
 
   out.push('<h2>导出表盘</h2>');
   out.push('<div class="sub">表盘：<b>' + esc(face) + '</b> · 源文件 ' + esc(S.zipName) + ' · 产出文件名 <code>' + esc(fname) + '</code></div>');
+
+  // 字号模式：放大烘焙 vs 安全模式。固件按每个字形 PNG 的尺寸排布，所以格子放大
+  // 必须和 rect/位置一起改 —— 这两件事是一体的，这里写清楚。
+  var bake = ctx.bakeScale !== false;
+  out.push('<h3>字号（缩放）</h3>');
+  out.push('<div style="display:flex;gap:10px;align-items:flex-start;margin:2px 0 6px">'
+    + '<label style="flex:0 0 auto;white-space:nowrap"><input type="checkbox" id="exBake"' + (bake ? ' checked' : '') + '> <b>放大烘焙</b>（与预览一致）</label>'
+    + '<span class="sub" style="flex:1">把字号倍数烘进字形贴图：<b>同一个字体文件夹、同样的文件名</b>，只把每个格子按倍数取整放大'
+    + '（例如 81×135 → 162×270）。固件是按每个字形 PNG 的尺寸排布的，所以放大格子必须同步改布局 ——'
+    + '本次导出会一起写进 config.txt：rect 类的 W/H 围绕原中心放大、绝对定位的时/分/秒高低位按整组重排（组心不动、互不重叠）、'
+    + '自动对齐时间的「1」步进按同一倍数放大。<br>关掉 = <b>安全模式</b>：按 1× 烘焙、布局一点不动，'
+    + '代价是预览里的放大不会带到手表上（手表上的数字会比预览小）。</span></div>');
+  out.push('<div class="sub">当前：' + (bake
+    ? '<b>放大烘焙</b> —— 字形格子与布局一起放大，导出后手表与预览一致。'
+    : '<b>安全模式</b> —— 字形尺寸与布局完全不动，放大的效果只留在预览里。') + '</div>');
 
   if (plan.hasCompiledBin) {
     out.push('<div class="verdict bad" style="margin-bottom:8px">⚠ 这个表盘带编译固件（watchface.bin / watchface_ota.bin）。'
@@ -3418,7 +3524,7 @@ function renderExportDialog(){
     out.push('<div class="sub" style="margin-top:6px">最大元素偏差 = 每个元素墨迹外框四个边的最大差值（表盘像素）。'
       + '校验用的是同一个绘制函数：一侧是「可导出子集」的预览（字体烘焙、颜色、几何、显隐），另一侧是导出包原样渲染。'
       + (ctx.projectionDropped && ctx.projectionDropped.length
-          ? '旋转 / 不透明度 / 非 1× 缩放 / 字距不在口径内（它们本来就不导出）：' + esc(ctx.projectionDropped.join('、')) + '。'
+          ? '以下预览专用效果不在口径内（它们本来就不导出）：' + esc(ctx.projectionDropped.join('、')) + '。'
           : '当前设计没有需要排除的预览专用效果。') + '</div>');
   }
 
@@ -3440,6 +3546,8 @@ function renderExportDialog(){
   card.innerHTML = '<div id="exportBody">' + out.join("") + '</div>' + actions;
   var run = $("#exRun"); if (run) run.onclick = runExport;
   var close = $("#exClose"); if (close) close.onclick = function(){ $("#exportModal").classList.remove("on"); };
+  var bakeBox = $("#exBake");
+  if (bakeBox) bakeBox.onchange = function(){ S.bakeFontScale = !!bakeBox.checked; openExportDialog(); };
 }
 
 async function runExport(){

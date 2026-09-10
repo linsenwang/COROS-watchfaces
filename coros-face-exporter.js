@@ -311,6 +311,30 @@
     dateDay: ["_date_day_rect", "_date_day_font", "_date_day_font_color"]
   };
 
+  /**
+   * 控件槽里每一种数值自己的一组键（不含共用的原点 rect_control1_pos）。
+   * 前缀取自渲染器的表：FIXED_METRICS + COMPLICATIONS 的 controlPrefix，
+   * 所以「哪些键属于槽」这件事只有渲染器一个来源。
+   */
+  function complicationMetricKeys(config) {
+    var prefixes = [];
+    (CW.COMPLICATIONS || []).forEach(function (c) { if (c.controlPrefix) prefixes.push(c.controlPrefix); });
+    (CW.FIXED_METRICS || []).forEach(function (m) { if (m.controlPrefix) prefixes.push(m.controlPrefix); });
+    var seen = {};
+    var out = [];
+    config.forEach(function (_v, k) {
+      if (k.indexOf("control_") !== 0) return;
+      if (k === "rect_control1_pos") return;                 // 共用的原点，留着
+      if (/^control_(bluetooth|no_disturb)_/.test(k)) return; // 状态图标，属于别的元素
+      if (seen[k]) return;
+      for (var i = 0; i < prefixes.length; i++) {
+        var p = "control_" + prefixes[i];
+        if (k === p || k.indexOf(p + "_") === 0) { seen[k] = 1; out.push(k); return; }
+      }
+    });
+    return out;
+  }
+
   function hexColor(v) {
     if (!v) return null;
     var t = String(v).trim();
@@ -346,6 +370,9 @@
     var patched = [];
     var unexportable = [];
     var notes = [];
+    var bakeScale = !!input.scaleBake;   // 放大烘焙：把 scale 烘进字形 PNG + 同步改布局
+    var bakedScaled = [];      // 应用了 scale 的元素（bake 模式）：格子/rect/位置都放大
+    var scaledInSafeMode = [];
 
     /* ---- root config alias ------------------------------------------- */
     var rootEntry = byName.get("config.txt");
@@ -462,35 +489,72 @@
         }
         var blanked = 0;
         keys.forEach(function (key) { if (setKey(key, "")) { blanked++; per.hiddenKeys.push(key); } });
-        if (blanked) { per.hidden++; per.hiddenEls.push(el.id); }
-        // 控件槽：它的位置键 rect_control1_pos 是所有控件数值共用的原点，清掉会连带
-        // 废掉另外 11 种数值，所以只清当前数值自己的键 —— 导出包里这一格仍会按当前
-        // 选中的数值显示。校验会因此报出差异，这里先说清楚。
-        if (el.kind === "complication" && config.has("rect_control1_pos")) {
-          unexportable.push({ elementId: el.id, kind: el.kind, feature: "隐藏",
-            why: "控件槽的位置键 rect_control1_pos 与另外 11 种数值共用，清空会连带废掉它们；"
-              + "所以只清空当前数值的键，导出包里这一格仍会显示你选中的数值（一致性校验会因此有差异）" });
+        // 控件槽：清空每一种控件数值自己的键（12 组各自的 rect/font/icon/icon_pos），
+        // 保留共用的原点 rect_control1_pos —— 原点本身不画东西，12 组自身键全空以后
+        // 渲染器就不会再建出这个元素，槽里什么都不画。
+        if (el.kind === "complication" || el.kind === "complicationIcon") {
+          var slotKeys = complicationMetricKeys(config);
+          var extraBlanks = 0;
+          slotKeys.forEach(function (key) { if (setKey(key, "")) { extraBlanks++; } });
+          per.complicationKeys = slotKeys;
+          if (extraBlanks) per.hiddenKeys = per.hiddenKeys.concat(slotKeys);
         }
+        if (blanked) { per.hidden++; per.hiddenEls.push(el.id); }
       });
 
       /* 4. font baking */
       (scene ? scene.elements : []).forEach(function (el) {
         var st = (input.styleOverrides || {})[el.id] || {};
-        if (!st.fontFamily) return;
-        if (!el.font || !el.font.folder) {
-          unexportable.push({ elementId: el.id, kind: el.kind, feature: "字体",
+        var scaled = st.scale && Math.abs(st.scale - 1) > 1e-6;
+        var cellFile = el.font && el.font.folder && el.font.folder.files && el.font.folder.files[0];
+        // 字号缩放的账目：字体字形（fontFamily）和精灵字形（没有 fontFamily，预览也按
+        // scale 放大绘制）都要算，两种都要重建贴图。
+        if (scaled && !cellFile) {
+          unexportable.push({ elementId: el.id, kind: el.kind,
+            feature: "字号（缩放 " + st.scale + "×）",
+            why: "该元素没有字体文件夹可以重建（不是文字/数字串），放大只在预览里生效" });
+        } else if (scaled && !bakeScale) {
+          scaledInSafeMode.push(el.id + "·" + st.scale + "×");
+          unexportable.push({ elementId: el.id, kind: el.kind,
+            feature: "字号（缩放 " + st.scale + "×）",
+            why: "安全模式：按 1× 烘焙、布局一点不动，所以导出后这一项保持模板原样，预览里的放大会留在电脑上" });
+        } else if (scaled) {
+          bakedScaled.push({ elementId: el.id, kind: el.kind, scale: Number(st.scale),
+            folder: el.font.folder.folder,
+            cell: cellFile.width + "×" + cellFile.height });
+          // 同一个字体文件夹被别的元素共用、且那些元素的缩放不同时，重建格子会连带
+          // 把它们也放大。同倍数、或被隐藏（导出侧不会渲染）的都不算冲突。
+          var others = [];
+          (scene ? scene.elements : []).forEach(function (o) {
+            if (o.id === el.id) return;
+            if (!o.font || !o.font.folder || !el.font.folder) return;
+            if (o.font.folder.folder !== el.font.folder.folder) return;
+            if ((input.visibility || {})[o.id] === false) return;      // 导出侧不画它
+            var os = ((input.styleOverrides || {})[o.id] || {}).scale;
+            var ov = os == null ? 1 : Number(os);
+            if (isFinite(ov) && Math.abs(ov - Number(st.scale)) < 1e-6) return;  // 同倍数，无冲突
+            others.push(o.id);
+          });
+          if (others.length) {
+            unexportable.push({ elementId: el.id, kind: el.kind,
+              feature: "字号（缩放 " + st.scale + "×）的连带影响",
+              why: "字体文件夹 " + el.font.folder.folder + " 被另外 " + others.length + " 个元素共用（" + others.join("、")
+                + "）；同一文件夹只能有一套格子尺寸，重建为 " + Math.round(cellFile.width * st.scale) + "×"
+                + Math.round(cellFile.height * st.scale) + " 会让它们也跟着变大。要只放大这一个，模板需要单独的字体文件夹" });
+          }
+        }
+        if (!cellFile) {
+          if (st.fontFamily) unexportable.push({ elementId: el.id, kind: el.kind, feature: "字体",
             why: "该元素不是文字/数字串，没有字体文件夹可以替换" });
           return;
         }
-        if (st.scale && Math.abs(st.scale - 1) > 1e-6) {
-          unexportable.push({ elementId: el.id, kind: el.kind,
-            feature: "字号（缩放 " + st.scale + "×）",
-            why: "烘焙只能在模板原有的字形格子里换像素；放大字号需要改名/改尺寸，会改变固件布局，本阶段不做。字号会按 1× 烘焙" });
-        }
         var n = el.font.images.length + (el.kind === "autoTime" ? 1 : 0);
-        var cellFile = el.font.folder && el.font.folder.files && el.font.folder.files[0];
         per.fonts.push({ elementId: el.id, folder: el.font.folder.folder,
-                         cell: cellFile ? cellFile.width + "×" + cellFile.height : "?",
+                         cell: cellFile.width + "×" + cellFile.height,
+                         bakedCell: scaled && bakeScale
+                           ? Math.round(cellFile.width * st.scale) + "×" + Math.round(cellFile.height * st.scale) : null,
+                         scale: scaled ? Number(st.scale) : 1,
+                         sprite: !st.fontFamily,
                          glyphs: n });
         per.baked += n;
       });
@@ -559,9 +623,25 @@
       return true;
     });
 
+    /* ---- 字号模式的说明 ------------------------------------------------ */
+    if (bakeScale && bakedScaled.length) {
+      var byCell = {};
+      bakedScaled.forEach(function (b) { byCell[b.cell + " → " + b.scale + "×"] = (byCell[b.cell + " → " + b.scale + "×"] || 0) + 1; });
+      notes.push("放大烘焙：把字号（缩放）烘进字形 PNG —— 同一文件夹、同一文件名，只是格子尺寸按倍数取整放大"
+        + "（" + Object.keys(byCell).join("、") + "，共 " + bakedScaled.length + " 个元素）。"
+        + "固件是按每个字形 PNG 的尺寸排布的，所以格子和布局是一体的：rect 的 W/H 围绕原中心同步放大、"
+        + "绝对定位的高低位字形按整组重排（组心不动、互不重叠）、自动对齐时间的「1」步进也按同一倍数放大。"
+        + "这三件事都写进了 config.txt。");
+    }
+    if (!bakeScale && scaledInSafeMode.length) {
+      notes.push("安全模式：字号缩放不烘焙（格子尺寸不变、布局一点不动），以下元素的放大只留在预览里："
+        + scaledInSafeMode.join("、") + "。想让手表和预览一致，请改用「放大烘焙」。");
+    }
+
     return {
       patched: patched, stats: stats, unexportable: unexportable, notes: notes,
-      rootAlias: alias, hasCompiledBin: !!input.hasCompiledBin, trees: treeDirs
+      rootAlias: alias, hasCompiledBin: !!input.hasCompiledBin, trees: treeDirs,
+      scaleBaked: bakeScale, scaledElements: bakedScaled
     };
   }
 
@@ -599,23 +679,69 @@
     return { width: 0, height: 0 };
   }
 
+  /** Decodes PNG bytes into a drawable bitmap (Blob -> createImageBitmap). */
+  async function bitmapFromBytes(bytes) {
+    var blob = new Blob([bytes], { type: "image/png" });
+    if (typeof createImageBitmap === "function") return await createImageBitmap(blob);
+    return await new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(blob);
+      var img = new Image();
+      img.onload = function () { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error("PNG 解码失败")); };
+      img.src = url;
+    });
+  }
+
   /**
-   * Renders every glyph of `element`'s font folder with `style`, at each file's
-   * own cell size.  Uses the renderer's own text-cell code, so baked art and
-   * preview art are byte-identical in intent.
+   * 精灵字形的放大烘焙：**调用渲染器自己的 scaleSpriteCell**，也就是预览绘制时用的
+   * 同一段代码 —— 预览与手表看到的才是同一张图（放大一次、之后两边 1:1 绘制）。
    */
-  function bakeFontGlyphs(element, style) {
+  async function bakeScaledSprite(bytes, w, h) {
+    var bmp = await bitmapFromBytes(bytes);
+    var canvas = CW.scaleSpriteCell(bmp, w, h);
+    if (bmp.close) { try { bmp.close(); } catch (e) { /* 忽略 */ } }
+    return canvas;
+  }
+
+  /** 精灵字体（没有 fontFamily 的）按 scale 放大：同一文件夹、同一文件名，尺寸变大。 */
+  async function bakeScaledSpriteGlyphs(element, byName, cellScale) {
     var folder = element.font && element.font.folder;
     if (!folder) return [];
+    var out = [];
+    for (var i = 0; i < folder.files.length; i++) {
+      var f = folder.files[i];
+      if (!f.width || !f.height) continue;
+      var entry = byName.get(f.path);
+      if (!entry) continue;
+      var w = Math.round(f.width * cellScale), h = Math.round(f.height * cellScale);
+      out.push({ path: f.path, canvas: await bakeScaledSprite(entry.bytes, w, h), w: w, h: h, text: null, cellScale: cellScale });
+    }
+    return out;
+  }
+
+  /**
+   * Renders every glyph of `element`'s font folder with `style`, at each file's
+   * own cell size — multiplied by `cellScale` when the design scales the font.
+   *
+   * 字形 PNG 是**同一文件夹、同一文件名**，只是尺寸变大：固件按每个 PNG 的尺寸
+   * 排布（见 CorosLink 自己的注释），所以格子放大必须和 rect/位置同步放大，
+   * 两件事是一体的 —— 位置/rect 的改动由 studio 在导出前算进 config。
+   * Uses the renderer's own text-cell code, so baked art and preview art agree.
+   */
+  function bakeFontGlyphs(element, style, cellScale) {
+    var folder = element.font && element.font.folder;
+    if (!folder) return [];
+    var s = cellScale && isFinite(cellScale) && cellScale > 0 ? cellScale : 1;
     var texts = glyphTexts(folder, folder.files.length);
     var out = [];
     for (var i = 0; i < folder.files.length; i++) {
       var file = folder.files[i];
       if (!file.width || !file.height) continue;
+      var w = Math.round(file.width * s), h = Math.round(file.height * s);
       out.push({
         path: file.path,
-        canvas: CW.renderTextCell(texts[i], file.width, file.height, style),
-        w: file.width, h: file.height, text: texts[i]
+        canvas: CW.renderTextCell(texts[i], w, h, style),
+        w: w, h: h, text: texts[i], cellScale: s
       });
     }
     return out;
@@ -676,8 +802,11 @@
       for (var e = 0; e < scene.elements.length; e++) {
         var el = scene.elements[e];
         var st = (input.styleOverrides || {})[el.id] || {};
-        if (!st.fontFamily || !el.font || !el.font.folder) continue;
-        var baked = bakeFontGlyphs(el, st);
+        var cellScale = input.scaleBake && st.scale && Math.abs(st.scale - 1) > 1e-6 ? Number(st.scale) : 1;
+        var baked;
+        if (st.fontFamily) baked = bakeFontGlyphs(el, st, cellScale);
+        else if (cellScale !== 1) baked = await bakeScaledSpriteGlyphs(el, byName, cellScale);
+        else continue;                       // 没字体、没缩放：不重建贴图
         for (var g = 0; g < baked.length; g++) {
           var item = baked[g];
           var png = await pngBytesFromCanvas(item.canvas);
@@ -696,11 +825,16 @@
             if (colonEntry) {
               var dims = pngDimensions(colonEntry.bytes);
               if (dims.width && dims.height) {
-                var cell = CW.renderTextCell(":", dims.width, dims.height, st);
+                var cw = Math.round(dims.width * cellScale), ch = Math.round(dims.height * cellScale);
+                // 有 fontFamily 时把 ":" 按字体画进图标格子；没有时它就是一张精灵图，
+                // 必须按 scale 放大那张原图（否则导出的冒号会变成默认字体的字符）。
+                var cell = st.fontFamily
+                  ? CW.renderTextCell(":", cw, ch, st)
+                  : await bakeScaledSprite(colonEntry.bytes, cw, ch);
                 var cb = await pngBytesFromCanvas(cell);
                 replacements.set(colonPath, cb);
                 report.baked.push({ tree: dir, elementId: el.id, path: colonPath, text: ":",
-                                    w: dims.width, h: dims.height, bytes: cb.length, colon: true });
+                                    w: cw, h: ch, bytes: cb.length, colon: true });
               }
             }
           }
