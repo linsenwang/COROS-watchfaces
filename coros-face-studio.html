@@ -151,7 +151,11 @@ select option{background:#161a20;color:var(--fg)}
 }
 #canvasBar .lbl{color:var(--fg3);font-size:12px}
 #viewport{
-  flex:1;min-height:0;overflow:auto;display:grid;place-items:center;position:relative;
+  flex:1;min-height:0;overflow:auto;
+  /* 画布顶部对齐、水平居中：垂直居中的话，下面状态行文字换行（越界提示/约束提示出现）
+     会让 #viewport 变矮、画布被重新居中 —— 鼠标按着拖时画布自己动，手感就是"不跟手"。
+     顶部对齐后画布位置只由上面的 canvasBar 决定，手势期间一个像素都不会动。 */
+  display:grid;place-items:start center;position:relative;
   background:
     linear-gradient(#191c21,#191c21) padding-box,
     repeating-conic-gradient(#1d2127 0% 25%, #171a1f 0% 50%) 0 0/24px 24px;

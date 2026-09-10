@@ -914,13 +914,6 @@ try {
       `选框 ${JSON.stringify(g)} / 画出来(裁到画布) ${JSON.stringify(w)}`);
 
     // 拖动：整串一起拖 → 每件画出来的矩形都走 (40,20)；只拖一个字 → 它自己的画面也走 (40,20)
-    // 注意：状态行文字换行会改高度、把画布重新居中（既有行为），拖动中 client↔表盘 的映射
-    // 会跟着变。测试里先把状态行高度钉住，这样量到的是几何本身，不是布局抖动。
-    await page.evaluate(() => {
-      const s = document.getElementById("status");
-      s.dataset.prevStyle = s.getAttribute("style") || "";
-      s.style.height = "34px"; s.style.minHeight = "34px"; s.style.overflow = "hidden";
-    });
     const dragBy = async (ids, dx, dy) => {
       const from = await page.evaluate((x) => {
         const S = window.CorosFaceStudio.state;
@@ -1024,6 +1017,59 @@ try {
     await shot("2c-timefix-sel-800-2x.png");
     const stBack = await statusText();
     check("调回 2×：提示又消失（不是一直响）", !/可视区/.test(stBack), stBack.slice(0, 60));
+
+    /* 手势期间画布不许动：把整串往左拖到墨迹真的越界 —— 越界提示会在拖动中途出现
+       （状态行因此长高一行，这是真实机制，不是注入），画布必须一个像素都不动。 */
+    await page.evaluate(() => {
+      const S = window.CorosFaceStudio.state;
+      window.CorosFaceStudio.select(["timeDigit:hours.high", "timeDigit:hours.low",
+        "timeDigit:minutes.high", "timeDigit:minutes.low"]);
+      window.CorosFaceStudio.render();
+      window.__faceSamples = [];
+      const el = document.getElementById("face");
+      const tick = () => {
+        const r = el.getBoundingClientRect();
+        const s = document.getElementById("status");
+        window.__faceSamples.push([r.left, r.top, r.width, r.height].map((v) => Math.round(v * 100) / 100)
+          .concat([Math.round(s.getBoundingClientRect().height), /可视区/.test(s.textContent) ? 1 : 0]));
+        window.__raf3 = requestAnimationFrame(tick);
+      };
+      tick();
+    });
+    const dragStart = await page.evaluate(() => {
+      const R = window.CorosFaceStudio.paintRects();
+      const r = R["timeDigit:hours.high"];
+      const fr = document.getElementById("face").getBoundingClientRect(); const z = window.CorosFaceStudio.state.zoom;
+      return { x: fr.left + (r.x + r.w / 2) * z, y: fr.top + (r.y + r.h / 2) * z, z };
+    });
+    await page.keyboard.down("Alt");
+    await page.mouse.move(dragStart.x, dragStart.y);
+    await page.mouse.down();
+    await page.mouse.move(dragStart.x - 40 * dragStart.z, dragStart.y, { steps: 5 });
+    await page.mouse.move(dragStart.x - 220 * dragStart.z, dragStart.y, { steps: 10 });
+    await page.mouse.up();
+    await page.keyboard.up("Alt");
+    await new Promise((r) => setTimeout(r, 250));
+    const samp = await page.evaluate(() => {
+      cancelAnimationFrame(window.__raf3);
+      const s = window.__faceSamples;
+      const rects = [], statusH = new Set(); let sawWarn = false;
+      s.forEach((v) => {
+        const key = v.slice(0, 4).join();
+        if (!rects.some((r) => r.key === key)) rects.push({ key, v });
+        statusH.add(v[4]);
+        if (v[5]) sawWarn = true;
+      });
+      return { frames: s.length, rects: rects.map((r) => r.v), statusH: Array.from(statusH), sawWarn };
+    });
+    check("拖动中「时间串越界提示」真的出现（状态行因此变高）",
+      samp.sawWarn && samp.statusH.length > 1,
+      `采样 ${samp.frames} 帧，状态行高度出现过 ${JSON.stringify(samp.statusH)}，越界提示出现过=${samp.sawWarn}`);
+    check("越界提示出现时画布一动不动：拖动前 / 拖动中 / 拖动后 #face 矩形完全一致",
+      samp.rects.length === 1 && samp.frames > 6,
+      `出现过 ${samp.rects.length} 种 #face 矩形（left,top,w,h）：${JSON.stringify(samp.rects)}`);
+    await page.evaluate(() => window.CorosFaceStudio.undo());
+    await new Promise((r) => setTimeout(r, 500));
   }
 
   check("整个过程无未捕获的页面错误", pageErrors.length === 0, pageErrors.join(" | ") || "0 errors");

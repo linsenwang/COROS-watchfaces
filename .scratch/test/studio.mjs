@@ -671,6 +671,115 @@ try {
     await new Promise((r) => setTimeout(r, 250));
   }
 
+  /* ============ 12d. 手势期间画布位置绝对不动 ============ */
+  console.log("\n=== 12d. 拖动/缩放期间画布不许移动一个像素 ===");
+  {
+    const startSampler = () => page.evaluate(() => {
+      window.__faceSamples = [];
+      const el = document.getElementById("face"), st = document.getElementById("stage");
+      const tick = () => {
+        const r = el.getBoundingClientRect(), rs = st.getBoundingClientRect();
+        window.__faceSamples.push([r.left, r.top, r.width, r.height, rs.top].map((v) => Math.round(v * 100) / 100));
+        window.__raf2 = requestAnimationFrame(tick);
+      };
+      tick();
+    });
+    const stopSampler = () => page.evaluate(() => {
+      cancelAnimationFrame(window.__raf2);
+      const s = window.__faceSamples, uniq = [];
+      s.forEach((v) => { if (!uniq.some((u) => u.join() === v.join())) uniq.push(v); });
+      return { frames: s.length, uniq };
+    });
+    // 手势中途让状态行"长高一行"：真实场景就是越界提示/约束提示出现、或文字换行。
+    // 用 ::after 而不是往 DOM 里塞节点 —— 应用每次 render 都会重写 #status 的 innerHTML。
+    const growStatus = () => page.evaluate(() => {
+      const st = document.getElementById("status");
+      const before = st.getBoundingClientRect().height;
+      const s = document.createElement("style");
+      s.id = "__growCss";
+      s.textContent = '#status::after{content:"手势中出现的提示（测试注入，占满一行）";flex:1 0 100%;}';
+      document.head.appendChild(s);
+      return { before, after: st.getBoundingClientRect().height };
+    });
+    const ungrowStatus = () => page.evaluate(() => { const c = document.getElementById("__growCss"); if (c) c.remove(); });
+    const dragOnce = async (id, dx) => {
+      const g0 = await page.evaluate((i) => {
+        window.CorosFaceStudio.select([i]); window.CorosFaceStudio.render();
+        const R = window.CorosFaceStudio.paintRects(); const r = R[i];
+        const fr = document.getElementById("face").getBoundingClientRect(); const z = window.CorosFaceStudio.state.zoom;
+        return { x: fr.left + (r.x + r.w / 2) * z, y: fr.top + (r.y + r.h / 2) * z, z };
+      }, id);
+      await page.keyboard.down("Alt");
+      await page.mouse.move(g0.x, g0.y);
+      await page.mouse.down();
+      await page.mouse.move(g0.x + dx * g0.z * 0.5, g0.y, { steps: 4 });
+      const hs = await growStatus();                 // ← 手势中状态行变高
+      await page.mouse.move(g0.x + dx * g0.z, g0.y, { steps: 4 });
+      await page.mouse.up();
+      await page.keyboard.up("Alt");
+      await ungrowStatus();
+      await new Promise((r) => setTimeout(r, 200));
+      await page.evaluate(() => window.CorosFaceStudio.undo());
+      await new Promise((r) => setTimeout(r, 200));
+      return hs;
+    };
+
+    await startSampler();
+    const hs = await dragOnce("autoTime", 30);
+    const s1 = await stopSampler();
+    check("拖动中状态行确实长高了（刺激有效）", hs.after > hs.before, `状态行 ${hs.before}px → ${hs.after}px`);
+    check("拖动中画布一动不动：拖动前 / 拖动中 / 拖动后 #face 矩形完全一致",
+      s1.frames > 4 && s1.uniq.length === 1,
+      `采样 ${s1.frames} 帧，出现过的 #face 矩形（left,top,w,h,stageTop）：${JSON.stringify(s1.uniq)}`);
+
+    // 负对照：把布局临时改回"垂直居中"（修之前的行为），同一套采样必须能抓到画布移动 ——
+    // 证明上面那条断言不是永远为真的废话。
+    await page.evaluate(() => {
+      const s2 = document.createElement("style"); s2.id = "__oldLayout";
+      s2.textContent = "#viewport{place-items:center !important}";
+      document.head.appendChild(s2);
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    await startSampler();
+    const hs2 = await dragOnce("autoTime", 30);
+    const s2 = await stopSampler();
+    await page.evaluate(() => { const s = document.getElementById("__oldLayout"); if (s) s.remove(); });
+    check("负对照：改回旧布局（垂直居中）后，同样刺激下画布确实会动 —— 断言能抓到",
+      s2.uniq.length > 1 && hs2.after > hs2.before,
+      `旧布局下 #face 出现过 ${s2.uniq.length} 种：${JSON.stringify(s2.uniq)}`);
+
+    // 缩放（SE 手柄）期间同样不许动
+    const rz = await page.evaluate(() => {
+      const S = window.CorosFaceStudio.state;
+      const el = S.scene.elements.filter((e) => (e.rectKeys || []).length && e.kind !== "background")[0];
+      if (!el) return null;
+      window.CorosFaceStudio.select([el.id]); window.CorosFaceStudio.render();
+      const r = window.CorosFaceStudio.paintRects()[el.id];
+      const fr = document.getElementById("face").getBoundingClientRect(); const z = S.zoom;
+      return { id: el.id, x: fr.left + (r.x + r.w) * z, y: fr.top + (r.y + r.h) * z, z };
+    });
+    if (rz) {
+      await startSampler();
+      await page.keyboard.down("Alt");
+      await page.mouse.move(rz.x, rz.y);
+      await page.mouse.down();
+      await page.mouse.move(rz.x + 10 * rz.z, rz.y, { steps: 4 });
+      await growStatus();
+      await page.mouse.move(rz.x + 30 * rz.z, rz.y + 12 * rz.z, { steps: 4 });
+      await page.mouse.up();
+      await page.keyboard.up("Alt");
+      await ungrowStatus();
+      await new Promise((r) => setTimeout(r, 200));
+      const s3 = await stopSampler();
+      await page.evaluate(() => window.CorosFaceStudio.undo());
+      await new Promise((r) => setTimeout(r, 200));
+      check("SE 手柄缩放期间画布同样不动",
+        s3.frames > 4 && s3.uniq.length === 1, `采样 ${s3.frames} 帧，出现过 ${s3.uniq.length} 种：${JSON.stringify(s3.uniq)}`);
+    }
+    await page.evaluate(() => { window.CorosFaceStudio.select([]); window.CorosFaceStudio.render(); });
+    await page.screenshot({ path: path.join(OUT, "15-canvas-stable-drag.png") });
+  }
+
   /* ============ 12c. 可开启的控件：启用 → 关闭 → 再启用 ============ */
   console.log("\n=== 12c. 「可开启的控件」是真开关列表（启用之后能关回去） ===");
   {
