@@ -929,6 +929,146 @@ try {
     fs.writeFileSync(path.join(OUT, "structure-gate.json"), JSON.stringify({ c0, c1, d1, d2 }, null, 2));
   }
 
+  /* ---- 11. 用户那对文件的回归夹具：源包已导出过 + 设计背景渐变 = 他 22% 那次 ---- */
+  console.log("\n=== 用户 22% 场景回归（fixtures/user22）===");
+  {
+    const FX = path.join(__dirname, "fixtures", "user22");
+    await page.$eval("#fileInput", (n) => { n.value = ""; });
+    await (await page.$("#fileInput")).uploadFile(path.join(FX, "face.zip"));
+    await page.waitForFunction(() => !!window.CorosFaceStudio.state.scene, { timeout: 120000 });
+    await new Promise((r) => setTimeout(r, 400));
+    await (await page.$("#projInput")).uploadFile(path.join(FX, "project.json"));
+    await page.waitForFunction(() => { const S = window.CorosFaceStudio.state; return !!S.bg && S.bg.mode === "gradient"; }, { timeout: 120000 });
+    await new Promise((r) => setTimeout(r, 900));
+    const st0 = await page.evaluate(() => {
+      const S = window.CorosFaceStudio.state;
+      return { bg: S.bg, backdrop: S.backdrop, vis: S.visibility["dateSeparator"], tree: S.tree };
+    });
+    check("夹具状态 = 用户当时（渐变 #000000→#420000 / backdrop=black / 隐藏 dateSeparator）",
+      st0.bg.mode === "gradient" && st0.bg.to === "#420000" && st0.backdrop === "black" && st0.vis === false,
+      JSON.stringify(st0));
+    await page.evaluate(() => window.CorosFaceStudio.openExportDialog());
+    await page.waitForFunction(() => !!document.getElementById("exRun"), { timeout: 120000 });
+    await new Promise((r) => setTimeout(r, 300));
+    await page.evaluate(() => document.getElementById("exRun").click());
+    await page.waitForFunction(() => {
+      const c = window.CorosFaceStudio.state.exportCtx;
+      return !!(c && c.result && c.verify) && !c.busy;
+    }, { timeout: 300000 });
+    const r = await page.evaluate(async () => {
+      const S = window.CorosFaceStudio.state;
+      const v = S.exportCtx.verify;
+      const b = S.exportCtx.result.bytes;
+      let bin = ""; const u8 = new Uint8Array(b);
+      for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+      const sample = (cv, x, y) => {
+        const d = cv.getContext("2d", { willReadFrequently: true }).getImageData(Math.round(x), Math.round(y), 1, 1).data;
+        return [d[0], d[1], d[2], d[3]];
+      };
+      const before = v.images[S.tree].before, after = v.images[S.tree].canvas;
+      return {
+        trees: v.trees.map((t) => ({ dir: t.dir, iou: +t.iou.toFixed(4), match: +t.match.toFixed(4),
+          match8: +t.match8.toFixed(4), tol: +((t.matchTol != null ? t.matchTol : t.match8)).toFixed(4),
+          worst: t.worstPixel, pass: t.pass, failed: t.failedKeys })),
+        beforePx: [sample(before, before.width / 2, 1), sample(before, before.width / 2, before.height / 2), sample(before, before.width / 2, before.height - 2)],
+        afterPx: [sample(after, after.width / 2, 1), sample(after, after.width / 2, after.height / 2), sample(after, after.width / 2, after.height - 2)],
+        b64: btoa(bin)
+      };
+    });
+    fs.writeFileSync(path.join(OUT, "user22-product.zip"), Buffer.from(r.b64, "base64"));
+    check("用户场景现在判定通过：四棵树 iou=1、逐像素 ≥99.5%、无缺键",
+      r.trees.every((t) => t.pass && t.iou === 1 && t.tol >= 0.995 && (t.failed || []).length === 0),
+      JSON.stringify(r.trees));
+    check("校验两侧一致：基准（设计背景=渐变）与包侧重渲染在同点采样相同",
+      JSON.stringify(r.beforePx) === JSON.stringify(r.afterPx),
+      JSON.stringify({ before: r.beforePx, after: r.afterPx }));
+    const py = [
+      "import io,sys,zipfile",
+      "from PIL import Image",
+      "z=zipfile.ZipFile(sys.argv[1])",
+      "for t in ['watchface_240x240','watchface_800x800']:",
+      "    im=Image.open(io.BytesIO(z.read(t+'/background.png'))).convert('RGBA'); px=im.load()",
+      "    print(t, im.size, 'top',px[im.width//2,1], 'mid',px[im.width//2,im.height//2], 'bot',px[im.width//2,im.height-2], 'tl',px[1,1], 'br',px[im.width-2,im.height-2])"
+    ].join("\n");
+    const pyOut = execFileSync("python3", ["-c", py, path.join(OUT, "user22-product.zip")], { encoding: "utf8" });
+    console.log(pyOut.split("\n").filter(Boolean).map((l) => "      " + l).join("\n"));
+    const m800 = /watchface_800x800 \(800, 800\) top \((\d+), (\d+), (\d+), (\d+)\) mid \((\d+), (\d+), (\d+), (\d+)\) bot \((\d+), (\d+), (\d+), (\d+)\)/.exec(pyOut);
+    check("产出包的 background.png 就是那个渐变（上≈0 / 中≈33 / 下≈66，不是纯黑）",
+      !!m800 && Number(m800[1]) <= 3 && Math.abs(Number(m800[5]) - 33) <= 3 && Math.abs(Number(m800[9]) - 66) <= 3,
+      m800 ? `top=${m800[1]} mid=${m800[5]} bot=${m800[9]} alpha=${m800[4]}/${m800[8]}/${m800[12]}` : "解析不到");
+  }
+
+  /* ---- 12. B 场景：加载工程后立刻导出（不等）—— 不许出黑底包还判通过 ---- */
+  console.log("\n=== B 场景：载入竞态 + 设计背景没落进包 ===");
+  {
+    // ① 竞态根因：handleProjectFiles 里 openZipFile 与 loadProject 之间会让出帧，
+    //    state.scene 早于设计状态就绪。导出入口现在会等 projLoading 结束。
+    await page.$eval("#fileInput", (n) => { n.value = ""; });
+    await (await page.$("#fileInput")).uploadFile(path.join(__dirname, "fixtures", "user22", "face.zip"));
+    await page.waitForFunction(() => !!window.CorosFaceStudio.state.scene, { timeout: 120000 });
+    await new Promise((r) => setTimeout(r, 500));
+    const bWait = await page.evaluate(async () => {
+      const S = window.CorosFaceStudio.state;
+      S.exportCtx = null;                                // 只看这一次
+      S.projLoading = true;                              // 模拟"设计状态还没应用完"
+      const p = window.CorosFaceStudio.openExportDialog();
+      await new Promise((r) => setTimeout(r, 400));
+      const notStarted = !S.exportCtx;                   // 加载没完，导出不该开工
+      S.projLoading = false;                             // 放行
+      await p;
+      return { notStarted, ctx: !!S.exportCtx,
+               paintBackground: !!(S.exportCtx && S.exportCtx.input.paintBackground),
+               designBgMode: S.exportCtx && S.exportCtx.input.designBgMode };
+    });
+    check("B①：载入未完成时点导出会等（不会带着半截设计状态开工）",
+      bWait.notStarted && bWait.ctx, JSON.stringify(bWait));
+
+    // ② 设计背景没落进包 = FAIL（而不是"两边一致地黑"就算过）
+    await (await page.$("#projInput")).uploadFile(path.join(__dirname, "fixtures", "user22", "project.json"));
+    await page.waitForFunction(() => { const S = window.CorosFaceStudio.state; return !!S.bg && S.bg.mode === "gradient"; }, { timeout: 120000 });
+    await new Promise((r) => setTimeout(r, 600));
+    await page.evaluate(() => window.CorosFaceStudio.openExportDialog());
+    await page.waitForFunction(() => !!document.getElementById("exRun"), { timeout: 120000 });
+    await new Promise((r) => setTimeout(r, 250));
+    await page.evaluate(() => document.getElementById("exRun").click());
+    await page.waitForFunction(() => {
+      const c = window.CorosFaceStudio.state.exportCtx;
+      return !!(c && c.result && c.verify) && !c.busy;
+    }, { timeout: 300000 });
+    const bCrit = await page.evaluate(async () => {
+      const c = window.CorosFaceStudio.state.exportCtx;
+      const keep = c.input.backgroundWrites;
+      c.input.backgroundWrites = [];                     // 模拟"这次导出没有重写 background.png"（= B 的状态）
+      const v = await window.CorosFaceStudio.reverifyExport();
+      const t0 = v.trees[0];
+      const crit = (t0.criteria || []).filter((x) => x.key === "background")[0] || {};
+      const out = { ok: v.ok, summary: v.summary, failed: t0.failedKeys, text: crit.text, pass: crit.pass };
+      c.input.backgroundWrites = keep;                   // 还原并重跑，确认恢复正常
+      const back = await window.CorosFaceStudio.reverifyExport();
+      return { bad: out, restored: { ok: back.ok, failed: back.trees[0].failedKeys } };
+    });
+    check('B②：设计背景没落进包里 → 判 FAIL 并点名（不是"两边一致就算过"）',
+      !bCrit.bad.ok && (bCrit.bad.failed || []).indexOf("background") >= 0 && /没有重写/.test(bCrit.bad.text || ""),
+      JSON.stringify(bCrit.bad));
+    check("B②：还原成「确实写了」之后恢复正常", bCrit.restored.ok && (bCrit.restored.failed || []).length === 0,
+      JSON.stringify(bCrit.restored));
+
+    // ③ `opts.backdrop` 为 null 时基准侧到底画了什么：**不画任何 backdrop**（透明），
+    //    但设计场景里那个 background 元素照旧绘制 —— 所以基准侧不是透明的，它是源包那张 PNG。
+    const bd = await page.evaluate(() => {
+      const S = window.CorosFaceStudio.state, CW = window.CorosWatchface;
+      const sc = S.exportCtx.input.scenes[S.tree];
+      const bgEl = sc.elements.filter((e) => e.kind === "background");
+      return { tree: S.tree, bgKey: sc.config.get("background_icon"), hasBgEl: bgEl.length > 0,
+               bgSrc: bgEl[0] && bgEl[0].image ? (bgEl[0].image.width + "x" + bgEl[0].image.height) : null,
+               designBgMode: S.bg.mode };
+    });
+    console.log("      [backdrop=null 的真相] " + JSON.stringify(bd));
+    check("B③：backdrop=null 时基准侧不画 backdrop，但设计场景的 background 元素照画（这就是它不透明白的原因）",
+      bd.hasBgEl === (String(bd.bgKey || "").trim() !== ""),
+      `background_icon=${JSON.stringify(bd.bgKey)} 元素=${bd.hasBgEl} src=${bd.bgSrc} 设计背景=${bd.designBgMode}`);
+  }
+
   check("整个过程无未捕获的页面错误", pageErrors.length === 0, pageErrors.join(" | ") || "0 errors");
 
   /* ---- persist the summary ------------------------------------------- */

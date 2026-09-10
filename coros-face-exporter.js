@@ -889,13 +889,18 @@
         var bTarget = bPlan && bPlan.stats && bPlan.stats.backgroundPath;
         var bScene = input.scenes[bdir];
         if (!bTarget || !bScene) continue;
+        // 表盘自带的 background.png 叠上去 —— **只在预览真的会画它**的时候（这棵树有 background
+        // 元素 = background_icon 键非空）。用户那次 22% 就出在这里：源包是上一次导出的产物
+        // （background.png 已是不透明黑），而预览不画它，导出却无条件叠上去 → 包里永远是黑的
+        // （他抱怨的"渐变背景不见了"）。这里与预览同一条口径。
         var bcanvas = document.createElement("canvas");
         bcanvas.width = bScene.width; bcanvas.height = bScene.height;
         var bctx = bcanvas.getContext("2d");
         input.paintBackground(bctx, bScene.width, bScene.height);
         // 表盘自带的 background.png 按同一个 cover 规则叠上去（预览里它是 background 元素，
         // 画在设计背景之上；这里合成进同一张 PNG，顺序与预览一致）。
-        var origBg = byName.get(bTarget);
+        var drawsBgElement = (bScene.elements || []).some(function (e) { return e.kind === "background"; });
+        var origBg = drawsBgElement ? byName.get(bTarget) : null;
         if (origBg) {
           try {
             var bBmp = await bitmapFromBytes(origBg.bytes);
@@ -1287,6 +1292,19 @@
       // 判据（口径与之前完全一致，只是显式列出来）：alpha 掩码 IoU ≥ gate.iou；
       // 有设计背景时逐像素一致率（±8/255）≥ gate.match8。
       var needMatch = !!input.paintBackground;
+      // 设计背景判据：设计里设了背景（designBgMode ≠ none）→ 这棵树的 background.png 必须被写。
+      // build 的 report.background 就是"实际写了哪些树"的唯一凭据（论字节相等也行，但重新编码
+      // 后字节必然不同，所以"写了没有"才是稳的口径）。
+      var bgWanted = !!(input.designBgMode && input.designBgMode !== "none");
+      var bgWritten = ((input.backgroundWrites || []).some(function (b) { return b.tree === dir; }));
+      var bgCheck = {
+        wanted: bgWanted, written: bgWritten,
+        pass: !bgWanted || bgWritten,
+        text: !bgWanted ? "设计没有背景（不要求）"
+          : bgWritten ? "background.png 已按设计背景重写"
+          : "设计里有背景（" + input.designBgMode + "），但这次导出没有重写这棵树的 background.png（"
+            + "源包里那张会原样留在表盘上 —— 手表上看到的不是你的设计背景）"
+      };
       var crit = [
         { key: "iou", label: "掩码 IoU", value: cmp.iou, threshold: VERIFY_GATE.iou,
           pass: cmp.iou >= VERIFY_GATE.iou,
@@ -1298,6 +1316,10 @@
           note: needMatch
             ? "有设计背景：alpha 掩码会退化成“整张表都是墨”，这时只有逐像素才灵敏；1px 容差只为字形边缘的重采样噪声放宽"
             : "无设计背景：alpha 掩码已经够灵敏，本条只作参考、不参与判定" },
+        { key: "background", label: "设计背景落进包",
+          value: bgCheck.written ? 1 : 0, threshold: 1, pass: bgCheck.pass, required: true,
+          text: bgCheck.text, note: "设计里设了背景，产出的每棵树 background.png 就必须体现它；"
+            + "「两边一致地黑」不算过 —— 那说明设计背景根本没落进包里" },
         { key: "structure", label: "必需键完整性", value: missingKeys.length, threshold: 0,
           pass: missingKeys.length === 0, required: true,
           text: missingKeys.length
@@ -1357,9 +1379,9 @@
                  label: (bad[0].criteria.filter(function (x) { return x.key === k; })[0] || {}).label || k };
       });
       out.summary = "✘ 未通过校验：" + out.failedCriteria.map(function (f) {
-        return f.key === "structure"
-          ? f.dirs.length + " 棵树的" + f.label + "不完整（最差 " + f.worst + " 个元素缺必需键）"
-          : f.dirs.length + " 棵树的" + f.label + "低于阈值（最差 " + pct(f.worst) + " < " + pct(f.threshold) + "）";
+        if (f.key === "structure") return f.dirs.length + " 棵树的" + f.label + "不完整（最差 " + f.worst + " 个元素缺必需键）";
+        if (f.key === "background") return f.dirs.length + " 棵树的" + f.label + "失败（设计里有背景，但导出没有重写这些树的 background.png）";
+        return f.dirs.length + " 棵树的" + f.label + "低于阈值（最差 " + pct(f.worst) + " < " + pct(f.threshold) + "）";
       }).join("；") + "。没栽在的判据：" + (out.trees[0] && out.trees[0].criteria.filter(function (c) {
         return out.trees.every(function (t) { return t.criteria.filter(function (x) { return x.key === c.key; })[0].pass; });
       }).map(function (c) { return c.label + "（最低 " + pct(Math.min.apply(null, out.trees.map(function (t) {

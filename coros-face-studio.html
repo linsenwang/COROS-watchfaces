@@ -593,6 +593,7 @@ var S = {
   geometry:{},               // dir -> { elementId -> {x,y,w,h} }（工程内持久化）
   added:{},                  // dir -> { addItemId -> true }（用户添加的，可移除）
   addItems:{},               // dir -> { elementId -> addItemId }（「可开启的控件」开关列表要能关回去）
+  projLoading:false,         // 工程/表盘正在异步载入：设计状态可能还没应用完，导出要等它
   sceneCache:{},             // dir -> Scene
   time:{hour:10,minute:9,second:30,month:10,day:24,weekdayIndex:0},
   live:true, values:{}, backdrop:"white",
@@ -3108,6 +3109,15 @@ function saveProject(){
  */
 async function handleProjectFiles(files){
   if (!files.length) return;
+  // 这一段是异步的：openZipFile(face) 一 await 就会让出帧，此时 state.scene 已经就绪、
+  // 但工程里的设计状态（S.bg / configs / visibility…）还没应用。谁拿 state.scene 当"加载完成"
+  // 就会踩空（实测：立刻导出 → 没有设计背景 → 源包那张上次烘焙的不透明黑底被保留）。
+  S.projLoading = true;
+  try { return await handleProjectFilesInner(files); }
+  finally { S.projLoading = false; }
+}
+async function handleProjectFilesInner(files){
+  if (!files.length) return;
   var face = files.filter(function(f){ return /\.(zip|dat)$/i.test(f.name); })[0];
   var jsons = files.filter(function(f){ return /\.json$/i.test(f.name); });
   if (face) await openZipFile(face);
@@ -4185,6 +4195,13 @@ function exportPainter(ctx, scene, styleOverrides, visibility, pixelScale){
 
 async function openExportDialog(){
   if (!CX){ toast("未加载 coros-face-exporter.js（请确认它和本文件在同一目录）", 5000); return; }
+  if (S.projLoading){
+    showLoader("工程还在载入，等设计状态应用完…");
+    await new Promise(function(resolve){
+      (function wait(){ if (!S.projLoading) return resolve(); setTimeout(wait, 60); })();
+    });
+    hideLoader();
+  }
   if (!S.pkg){ toast("先打开一个表盘"); return; }
   showLoader("正在准备导出（回放同步编辑、建各树场景）…");
   // 冻结时间与数值：实时时钟每秒都在走，如果基准画布与导出用的是两个时刻，
@@ -4254,6 +4271,9 @@ async function openExportDialog(){
       hasCompiledBin: !!S.pkg.hasCompiledBin, treeOrder: dirs,
       faceName: (S.info && S.info.m_name) || S.zipName,
       time: frozenTime, values: frozenValues, beforeCanvases: beforeCanvases,
+      // 设计意图：判据要按"设计里设了背景"来判，而不是按冻结下来的 paintBackground ——
+      // 否则"设计状态还没应用完就导出"会产出一个黑底包，还被判通过。
+      designBgMode: (S.bg && S.bg.mode) || "none",
       // 背景：用和预览完全同一个函数按每棵树的尺寸渲染（导出器负责写回 background.png）
       paintBackground: (S.bg && S.bg.mode && S.bg.mode !== "none") ? paintDesignBg : null,
       backgroundMode: (S.bg && S.bg.mode) || "none"
@@ -4638,6 +4658,7 @@ async function runExport(){
     setTimeout(function(){ URL.revokeObjectURL(url); a.remove(); }, 4000);
     // 校验（同一个 painter，导出侧不带任何预览覆盖）
     var t2 = performance.now();
+    input.backgroundWrites = (out.report && out.report.background) || [];
     ctx.verify = await CX.verify(input, out.bytes, { paint: exportPainter });
     console.log("[导出] 一致性校验完成  " + Math.round(performance.now()-t2) + "ms");
     console.log("[导出] " + out.fileName + "  " + out.bytes.length + " 字节",
