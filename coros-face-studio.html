@@ -98,6 +98,13 @@ select{
 select option{background:#161a20;color:var(--fg)}
 #search:focus,input:focus,select:focus{outline:none;border-color:var(--accent)}
 #listWrap{overflow:auto;flex:1;min-height:0;padding-bottom:16px}
+#alignBar{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:5px 8px;border-bottom:1px solid var(--line);background:#171a20}
+#alignBar .lbl{font-size:11px;color:var(--fg3);margin:0 2px}
+#alignBar .sep{width:1px;height:16px;background:var(--line);margin:0 3px}
+#alignBar .btn.sm{padding:2px 7px;min-width:26px}
+#alignBar .btn[disabled]{opacity:.35;cursor:not-allowed}
+#alignBar .rg{display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--fg3)}
+#alignBar .rg input{padding:1px 4px}
 .group{margin-top:6px}
 .group>h3{
   margin:0;padding:4px 10px;font-size:11px;font-weight:600;color:var(--fg3);
@@ -110,6 +117,13 @@ select option{background:#161a20;color:var(--fg)}
 .row:hover{background:#222731}
 .row.sel{background:#22334a;border-left-color:var(--accent)}
 .row.hidden .rLabel{color:var(--fg3);text-decoration:line-through}
+/* 未启用（可开启）：灰显 + 虚线左边框，和「已隐藏」的删除线样式一眼可分 */
+.row.off{opacity:.55;border-left-style:dashed;border-left-color:#5a6472}
+.row.off .rLabel{color:var(--fg3)}
+.row.off .tag.off{color:var(--fg3);border:1px solid #454e5c;border-radius:3px;padding:0 4px}
+.row.off:hover{opacity:.9;background:#222731}
+.row.off .btn{padding:2px 8px;font-size:11px}
+.gHint{font-size:11px;color:var(--fg3);padding:2px 10px 6px;line-height:1.5}
 .row .kind{
   flex:0 0 auto;font-size:10px;color:var(--fg3);background:#1a1e25;
   border:1px solid var(--line);border-radius:4px;padding:1px 5px;min-width:34px;text-align:center;
@@ -226,8 +240,14 @@ select option{background:#161a20;color:var(--fg)}
   padding:0 5px;font:11px/1.7 ui-monospace,Menlo,monospace;
 }
 /* 提示条放在右下角：不遮挡画布与时间机器 */
-#importModal{position:fixed;inset:0;background:rgba(10,12,15,.72);display:none;place-items:center;z-index:107}
-#importModal.on{display:grid}
+#importModal,#bgModal{position:fixed;inset:0;background:rgba(10,12,15,.72);display:none;place-items:center;z-index:107}
+#importModal.on,#bgModal.on{display:grid}
+#bgModal .card{background:var(--bg2);border:1px solid var(--line2);border-radius:10px;padding:16px 18px 0;
+  width:min(560px,92vw);max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+#bgModal #bgBody{overflow:auto;flex:1;min-height:0}
+#bgModal #bgActions{display:flex;gap:8px;align-items:center;padding:10px 0 14px;border-top:1px solid var(--line);margin-top:10px}
+#bgModal h2{margin:0 0 4px;font-size:16px}
+#bgModal .field{align-items:center}
 #importModal .card.wide{background:var(--bg2);border:1px solid var(--line2);border-radius:10px;padding:16px 18px 0;
   width:min(820px,94vw);max-height:86vh;display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.55)}
 #importModal #importBody{overflow:auto;flex:1;min-height:0}
@@ -356,8 +376,48 @@ table.exT th{color:var(--fg3);font-weight:500}
           <option value="checker">透明棋盘</option>
         </select>
         <span class="sep"></span>
-        <button class="btn sm on" id="btnCircle">圆形表盘参考</button>
+        <button class="btn sm" id="btnBg" title="背景：纯色 / 两色渐变 / 导入图片（导出时按每棵树的尺寸渲染成 background.png，可导出）">背景…</button>
+        <button class="btn sm on" id="btnCircle" title="默认裁掉圆外内容（手表真实边界）；关掉退回虚线参考圆">圆形遮罩</button>
         <button class="btn sm" id="btnHidden">显示已隐藏</button>
+      </div>
+
+      <div id="alignBar">
+        <span class="lbl">对齐</span>
+        <button class="btn sm" data-al="left" title="左对齐（选中元素的包围盒左边）">⇤</button>
+        <button class="btn sm" data-al="hcenter" title="水平居中（选中包围盒）">↔</button>
+        <button class="btn sm" data-al="right" title="右对齐">⇥</button>
+        <span class="sep"></span>
+        <button class="btn sm" data-al="top" title="顶对齐">⤒</button>
+        <button class="btn sm" data-al="vcenter" title="垂直居中（选中包围盒）">↕</button>
+        <button class="btn sm" data-al="bottom" title="底对齐">⤓</button>
+        <span class="sep"></span>
+        <button class="btn sm" data-al="centerFace" title="水平居中到圆心">⊙</button>
+        <button class="btn sm" data-al="middleFace" title="垂直居中到圆心">⊕</button>
+        <span class="sep"></span>
+        <span class="lbl">分布</span>
+        <button class="btn sm" data-ds="x:gap" title="水平等间隙（相邻空隙相等）">⇹</button>
+        <button class="btn sm" data-ds="x:center" title="水平等中心（中心等距）">⇼</button>
+        <button class="btn sm" data-ds="y:gap" title="垂直等间隙">⤡</button>
+        <button class="btn sm" data-ds="y:center" title="垂直等中心">⤢</button>
+        <span class="sep"></span>
+        <span class="lbl" title="表盘是圆的：贴的是圆的外接方框（左右 = cx∓r，上下 = cy∓r）">贴表盘</span>
+        <button class="btn sm" data-fc="left" title="贴圆的左边（cx-r）">⇤</button>
+        <button class="btn sm" data-fc="right" title="贴圆的右边（cx+r）">⇥</button>
+        <button class="btn sm" data-fc="top" title="贴圆的顶边（cy-r）">⤒</button>
+        <button class="btn sm" data-fc="bottom" title="贴圆的底边（cy+r）">⤓</button>
+        <span class="sep"></span>
+        <span class="lbl">沿圆周</span>
+        <span class="rg"><label>半径</label><input type="number" id="rgR" step="1" style="width:64px"></span>
+        <span class="rg"><label>起始</label><input type="number" id="rgA" step="15" value="-90" style="width:60px"><span class="sub">°</span></span>
+        <button class="btn sm primary" id="rgRun">排布</button>
+        <span class="sep"></span>
+        <span class="lbl">约束在圆内</span>
+        <select id="clampSel">
+          <option value="off">关</option>
+          <option value="face">可视圆</option>
+          <option value="safe">安全区圆（内缩 10%）</option>
+        </select>
+        <span id="alignHint" class="sub"></span>
       </div>
 
       <div id="viewport">
@@ -395,6 +455,7 @@ table.exT th{color:var(--fg3);font-weight:500}
   </div>
 </div>
 
+<div id="bgModal"><div class="card" id="bgCard"></div></div>
 <div id="importModal"><div class="card wide" id="importCard"></div></div>
 <div id="addModal"><div class="card wide" id="addCard"></div></div>
 <div id="exportModal"><div class="card wide" id="exportCard"></div></div>
@@ -533,6 +594,11 @@ var S = {
   sel:[], primary:null,
   zoom:1, fitZoom:1,
   showCircle:true, showHidden:false, filter:"",
+  circleMask:true,           // 圆形遮罩：裁掉圆外内容（关掉才退回虚线参考圆）= 手表真实边界
+  clampCircle:"off",         // 拖动/缩放约束：off | face（可视圆）| safe（安全区圆）
+  ringGuide:null,            // 沿圆周分布的辅助圆（金色，单列一类）
+  bg:{mode:"none", color:"#000000", from:"#101828", to:"#2b6cff", angle:90, image:null, name:""},
+  bgImage:null,              // 设计背景图片（解码后的 Image）
   syncAll:true,
   bakeFontScale:true,        // 导出：把字号（缩放）烘进字形贴图（关掉=安全模式，按 1× 烘焙）
   edits:[],                  // 见文件末尾「编辑模型」说明
@@ -627,9 +693,9 @@ function snapshot(){
     tree:S.tree, live:S.live, time:S.time, values:S.values, backdrop:S.backdrop,
     styleOverrides:S.styleOverrides, visibility:S.visibility, locks:S.locks,
     configByTree:S.configByTree, geometry:S.geometry, added:S.added, complication:S.complication,
-    artwork:S.artwork, backdropColor:S.backdropColor, syncAll:S.syncAll,
+    artwork:S.artwork, backdropColor:S.backdropColor, syncAll:S.syncAll, bg:S.bg,
     edits:S.edits, sel:S.sel, primary:S.primary,
-    showHidden:S.showHidden, showCircle:S.showCircle
+    showHidden:S.showHidden, showCircle:S.showCircle, circleMask:S.circleMask, clampCircle:S.clampCircle
   });
 }
 function pushUndo(){
@@ -652,9 +718,13 @@ async function restore(snap){
   S.configByTree = m.configByTree; S.geometry = m.geometry || {}; S.added = m.added || {};
   S.complication = m.complication || null; S.artwork = m.artwork || null;
   S.backdropColor = m.backdropColor || "#000000"; S.syncAll = m.syncAll;
+  if (m.bg) S.bg = m.bg;
   loadArtwork();
+  loadBgImage();
   S.edits = m.edits; S.sel = m.sel; S.primary = m.primary;
   S.showHidden = m.showHidden; S.showCircle = m.showCircle;
+  S.circleMask = m.circleMask !== undefined ? !!m.circleMask : (m.showCircle !== false);
+  S.clampCircle = m.clampCircle || "off";
   S.sceneCache = {};                                   // 配置文本变了，缓存全部失效
   await ensureScene(S.tree);
   paintTop(); render(); syncPanels();
@@ -832,6 +902,7 @@ async function switchTree(dir){
   if (!S.pkg || dir === S.tree) return;
   await ensureScene(dir);
   S.sel = S.sel.filter(function(id){ return !!S.scene.element(id); });
+  S.clampHint = false;
   S.primary = S.sel.length ? S.sel[S.sel.length-1] : null;
   paintTop(); buildMetricRow(); render(); syncPanels(); fitSoon();
 }
@@ -924,10 +995,35 @@ function drawFace(){
   // drawImage 排进队列，测出来会是不真实的 0.1 ms）。
   try { ctx.getImageData(0,0,1,1); } catch (err) { /* 忽略 */ }
   S.renderMs = performance.now() - t0;
+  // 圆形遮罩：表盘是圆的，圆外的内容在手表上根本看不见 —— 编辑时就按这个裁掉。
+  // 用 destination-in 保留圆内、抹掉圆外（底色/底图/元素一视同仁）。
+  if (S.circleMask) clipToFaceCircle(ctx, w, h);
   ctx.restore();
   drawOverlay();
+  drawRingGuide();
   drawGuides();
   $("#zoomVal").textContent = Math.round(S.zoom*100) + "%";
+}
+
+/** 参考线配色：按来源分类，且都与元素选中框的蓝色区分开。 */
+var GUIDE_COLOR = {
+  face: "#28d7d0",      // 表盘中心线 / 安全区圆 / 表盘边界（青色系）
+  ring: "#c9a227",      // 沿圆周分布的辅助圆（金色，单列一类）
+  object: "#ff5fa2"     // 其它对象的边缘 / 中心对齐线（粉色）
+};
+/** 表盘可视圆：圆心 = 表盘中心，半径 = min(w,h)/2（沿用安全区口径）。 */
+function faceCircle(w, h){
+  return { cx: w/2, cy: h/2, r: Math.min(w, h)/2 };
+}
+/** 在已经按表盘坐标缩放过的 ctx 上，把圆外内容抹掉。 */
+function clipToFaceCircle(ctx, w, h){
+  var c = faceCircle(w, h);
+  ctx.save();
+  ctx.globalCompositeOperation = "destination-in";
+  ctx.beginPath();
+  ctx.arc(c.cx, c.cy, c.r, 0, Math.PI*2);
+  ctx.fill();
+  ctx.restore();
 }
 
 /**
@@ -942,7 +1038,8 @@ function renderTreeToCanvas(scene, opts){
   var s = canvas.width / scene.width;
   ctx.save();
   ctx.scale(s,s);
-  if (opts.backdrop) paintBackdrop(ctx, scene.width, scene.height);
+  if (opts.backdrop === "design") paintDesignBg(ctx, scene.width, scene.height);
+  else if (opts.backdrop) paintBackdrop(ctx, scene.width, scene.height);
   paintSceneInto(ctx, scene, makePaintState(scene, {
     time: opts.time, values: opts.values,
     styleOverrides: opts.styleOverrides || {},
@@ -992,7 +1089,74 @@ function loadArtwork(){
   img.src = S.artwork;
   var o = $("#backdropArtworkOpt"); if (o) o.hidden = false;
 }
+/**
+ * 设计背景（可导出）：纯色 / 两色渐变 / 图片，画进任意尺寸的画布。
+ * 导出时用同一个函数按每棵树的尺寸渲染成 PNG，写回该树的 background.png。
+ */
+function paintDesignBg(ctx, w, h){
+  var bg = S.bg || {};
+  if (bg.mode === "none" || !bg.mode) return false;
+  if (bg.mode === "color"){
+    ctx.fillStyle = bg.color || "#000000";
+    ctx.fillRect(0, 0, w, h);
+    return true;
+  }
+  if (bg.mode === "gradient"){
+    var a = ((bg.angle == null ? 90 : bg.angle) - 90) * Math.PI / 180;   // 0° = 由左到右，90° = 由上到下
+    var cx = w/2, cy = h/2, len = (Math.abs(w*Math.cos(a)) + Math.abs(h*Math.sin(a))) / 2;
+    var g = ctx.createLinearGradient(cx - Math.cos(a)*len, cy - Math.sin(a)*len,
+                                     cx + Math.cos(a)*len, cy + Math.sin(a)*len);
+    g.addColorStop(0, bg.from || "#000000");
+    g.addColorStop(1, bg.to || "#ffffff");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+    return true;
+  }
+  if (bg.mode === "image" && S.bgImage && S.bgImage.naturalWidth){
+    var iw = S.bgImage.naturalWidth, ih = S.bgImage.naturalHeight;
+    var sc = Math.max(w/iw, h/ih);                       // cover：和工程图片/背景元素的贴法一致
+    ctx.drawImage(S.bgImage, (w - iw*sc)/2, (h - ih*sc)/2, iw*sc, ih*sc);
+    return true;
+  }
+  return false;
+}
+/**
+ * CorosLink 的 artwork 可能是全透明的空图（用户在它之上用 backgroundColor 铺底）。
+ * 那种情况下当背景图片用毫无意义：回来走纯色/无背景，更贴近设计原样。
+ */
+function artworkHasPixels(dataUrl){
+  return new Promise(function(resolve){
+    var img = new Image();
+    img.onload = function(){
+      try {
+        var c = document.createElement("canvas");
+        c.width = img.naturalWidth; c.height = img.naturalHeight;
+        var ctx = c.getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0);
+        var d = ctx.getImageData(0, 0, c.width, c.height).data;
+        for (var i = 3; i < d.length; i += 4 * 4) { if (d[i] > 4) return resolve(true); }
+        resolve(false);
+      } catch (e) { resolve(true); }      // 读不了像素就当它有用
+    };
+    img.onerror = function(){ resolve(false); };
+    img.src = dataUrl;
+  });
+}
+var _bgImageToken = 0;
+/** 设计背景图片：解码后重画一次。 */
+function loadBgImage(){
+  var src = S.bg && S.bg.mode === "image" ? S.bg.image : null;
+  if (!src){ S.bgImage = null; return; }
+  if (S.bgImage && S.bgImage.src === src) return;
+  var token = ++_bgImageToken;
+  var img = new Image();
+  img.onload = function(){ if (token === _bgImageToken){ S.bgImage = img; render(); } };
+  img.onerror = function(){ if (token === _bgImageToken) S.bgImage = null; };
+  img.src = src;
+}
 function paintBackdrop(ctx, w, h){
+  // 设计背景优先（它是设计的一部分，导出时会成为 background.png）；没有才用编辑用底色。
+  if (paintDesignBg(ctx, w, h)) return;
   var mode = S.backdrop;
   if (mode === "artwork"){
     if (S.artworkImage){
@@ -1030,13 +1194,15 @@ function drawOverlay(){
   ctx.clearRect(0,0,ov.width,ov.height);
   var z = S.zoom;
 
-  if (S.showCircle){
+  if (!S.circleMask && S.showCircle){
+    // 遮罩关掉时才退回虚线参考圆（遮罩开着时圆圈边界已经由裁切表达了）
     ctx.save();
-    ctx.strokeStyle = "rgba(255,255,255,.30)";
-    ctx.setLineDash([5,5]);
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = GUIDE_COLOR.face;      // 表盘边界/安全区：青色系
+    ctx.setLineDash([6,4]);
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(scene.width/2*z, scene.height/2*z, Math.min(scene.width,scene.height)/2*z, 0, Math.PI*2);
+    var fc0 = faceCircle(scene.width, scene.height);
+    ctx.arc(fc0.cx*z, fc0.cy*z, fc0.r*z, 0, Math.PI*2);
     ctx.stroke();
     ctx.restore();
   }
@@ -1132,14 +1298,38 @@ function drawRotateHandle(ctx, b, z, angle){
   }
   ctx.restore();
 }
+function drawRingGuide(){
+  var scene = S.scene; if (!scene || !S.ringGuide) return;
+  var ov = $("#overlay"), ctx = ov.getContext("2d");
+  var dpr = Math.max(1, window.devicePixelRatio || 1);
+  var z = S.zoom, c = faceCircle(scene.width, scene.height);
+  var R = S.ringGuide.r;
+  ctx.save();
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.strokeStyle = GUIDE_COLOR.ring;          // 沿圆周分布的辅助圆：单独一类（金色）
+  ctx.setLineDash([4,4]); ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(c.cx*z, c.cy*z, R*z, 0, Math.PI*2); ctx.stroke();
+  // 起始角刻度
+  var a0 = (S.ringGuide.angle == null ? -90 : S.ringGuide.angle) * Math.PI/180;
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.moveTo((c.cx + Math.cos(a0)*(R-8))*z, (c.cy + Math.sin(a0)*(R-8))*z);
+  ctx.lineTo((c.cx + Math.cos(a0)*(R+8))*z, (c.cy + Math.sin(a0)*(R+8))*z);
+  ctx.stroke();
+  ctx.restore();
+}
 function drawGuides(){
   var scene = S.scene; if (!scene || !S.guides.length) return;
   var ov = $("#overlay"), ctx = ov.getContext("2d");
   var dpr = Math.max(1, window.devicePixelRatio || 1);
   ctx.save();
   ctx.setTransform(dpr,0,0,dpr,0,0);
-  ctx.strokeStyle = "#ff5fa2"; ctx.lineWidth = 1;
-  S.guides.forEach(function(g){
+  ctx.lineWidth = 1;
+  // 顺序：其它对象的参考线 → 圆的边界 → 表盘中心/边界；重合时表盘那类画在最上面。
+  var order = { element: 0, circle: 1, face: 2 };
+  S.guides.slice().sort(function(a, b){ return (order[a.src] || 0) - (order[b.src] || 0); }).forEach(function(g){
+    // 按来源分类着色：表盘中心/边界与圆的边界=青色；其它对象的边缘/中心=粉色
+    ctx.strokeStyle = (g.src === "face" || g.src === "circle") ? GUIDE_COLOR.face : GUIDE_COLOR.object;
     ctx.beginPath();
     if (g.axis === "x"){ var X = Math.round(g.at*S.zoom)+.5; ctx.moveTo(X,0); ctx.lineTo(X, ov.height/dpr); }
     else { var Y = Math.round(g.at*S.zoom)+.5; ctx.moveTo(0,Y); ctx.lineTo(ov.width/dpr,Y); }
@@ -1159,6 +1349,7 @@ function syncPanels(){
   syncStatus();
   syncProps();
   syncList();
+  if (window.__syncAlignBar) window.__syncAlignBar();
 }
 
 /* =============================================================== 面板同步 === */
@@ -1175,6 +1366,7 @@ function syncStatus(){
       var b = el.bounds;
       st(labelCN(el), "x "+round(b.x)+" · y "+round(b.y)+" · w "+round(b.w)+" · h "+round(b.h));
     }
+    if (S.clampHint) st("约束", "已贴住圆内侧", "warn");
     if (S.edits.length) st("已记录编辑", S.edits.length);
     if (S.syncAll) st("同步到所有分辨率", "开", "ok");
   } else {
@@ -1224,6 +1416,31 @@ function syncList(){
     });
     wrap.appendChild(box);
   });
+
+  /* ---- 未启用、但本树可以开启的控件：直接列在列表里（灰显 + 一键启用） ---- */
+  var cat = buildAddCatalogue(S.tree).filter(function(x){ return !x.why && x.id; });
+  if (q) cat = cat.filter(function(x){ return (x.label+"").toLowerCase().indexOf(q) >= 0 || String(x.id).toLowerCase().indexOf(q) >= 0; });
+  if (cat.length){
+    var offBox = ce("div","group");
+    offBox.appendChild(ce("h3",null,"未启用（可开启） · "+cat.length));
+    offBox.appendChild(ce("div","gHint","这些控件模板里有对应的 config 键与贴图，但当前设计没启用；点「启用」即写入本树 config（等价于「添加」菜单里的同名项）。"));
+    cat.forEach(function(item){
+      var row = ce("div","row off");
+      row.setAttribute("title", "未启用：" + item.label + "\n" + item.id + "\n写入 " + item.keys.map(function(k){ return k.key; }).join("  "));
+      row.dataset.id = item.id;
+      row.appendChild(ce("span","kind", KIND_BADGE[item.kind] || (item.font ? "T" : "·")));
+      row.appendChild(ce("span","rLabel", item.label));   // 目录里的 label 就是显示名（中文）
+      row.appendChild(ce("span","tag off","未启用"));
+      if (item.font) row.appendChild(ce("span","tag","字体 " + item.font.folder));
+      var en = ce("button","btn sm","启用");
+      en.title = "启用这一项（写入 " + item.keys.length + " 个键" + (S.syncAll ? "，并同步到其他分辨率" : "") + "）";
+      en.dataset.act = "enable";
+      en.dataset.add = item.id;
+      row.appendChild(en);
+      offBox.appendChild(row);
+    });
+    wrap.appendChild(offBox);
+  }
   if (!wrap.children.length) wrap.innerHTML = '<div class="empty">没有匹配的元素</div>';
   wrap.scrollTop = scroll;
   $("#selCount").textContent = S.sel.length ? ("已选 "+S.sel.length+" / "+S.scene.elements.length) : (S.scene.elements.length+" 个元素");
@@ -1478,6 +1695,40 @@ function fontField(st){
   sel.addEventListener("change", function(){ styleAll({fontFamily: sel.value}); });
   free.addEventListener("change", function(){ styleAll({fontFamily: free.value.trim()}); });
   box.appendChild(ce("p","hint","选择具体字体会把该元素切换成「字体渲染」；选「贴图原样」则使用表盘自带的点阵贴图。"));
+
+  // 粗细 / 斜体：渲染器的 makeTextCell 直接吃这两个字段，烘焙字形 PNG 时也一并生效。
+  var rowW = ce("div","field");
+  rowW.appendChild(ce("label","fixed","粗细"));
+  var wsel = document.createElement("select");
+  [["", "默认"], ["300", "细 300"], ["400", "常规 400"], ["500", "中等 500"], ["600", "半粗 600"], ["700", "粗 700"], ["800", "特粗 800"]]
+    .forEach(function (pair) {
+      var o = document.createElement("option");
+      o.value = pair[0]; o.textContent = pair[1];
+      wsel.appendChild(o);
+    });
+  wsel.value = st.fontWeight == null ? "" : String(st.fontWeight);
+  wsel.addEventListener("change", function () { styleAll({ fontWeight: wsel.value === "" ? null : Number(wsel.value) }); });
+  rowW.appendChild(wsel);
+  rowW.appendChild(ce("span",null,""));
+  box.appendChild(rowW);
+
+  var rowI = ce("div","field");
+  rowI.appendChild(ce("label","fixed","斜体"));
+  var ibox = document.createElement("div");
+  ibox.style.display = "flex"; ibox.style.gap = "8px"; ibox.style.alignItems = "center";
+  var isel = document.createElement("select");
+  [["", "不倾斜"], ["italic", "斜体 italic"]].forEach(function (pair) {
+    var o = document.createElement("option");
+    o.value = pair[0]; o.textContent = pair[1];
+    isel.appendChild(o);
+  });
+  isel.value = st.fontStyle === "italic" ? "italic" : "";
+  isel.addEventListener("change", function () { styleAll({ fontStyle: isel.value === "" ? null : "italic" }); });
+  ibox.appendChild(isel);
+  rowI.appendChild(ibox);
+  rowI.appendChild(ce("span",null,""));
+  box.appendChild(rowI);
+  box.appendChild(ce("p","hint","粗细 / 斜体只在「字体渲染」下有效（「贴图原样」用的是表盘自带的点阵图，没有字重概念）；导出烘焙字形 PNG 时同样生效。"));
   return box;
 }
 var _fontCache = {};
@@ -2213,29 +2464,31 @@ function handleAt(sx, sy, el){
 }
 function snapTargets(exceptIds){
   var scene = S.scene, out = [];
-  out.push({axis:"x", at:0, kind:"edge"});
-  out.push({axis:"x", at:scene.width/2, kind:"center"});
-  out.push({axis:"x", at:scene.width, kind:"edge"});
-  out.push({axis:"y", at:0, kind:"edge"});
-  out.push({axis:"y", at:scene.height/2, kind:"center"});
-  out.push({axis:"y", at:scene.height, kind:"edge"});
-  if (S.showCircle){
-    var r = Math.min(scene.width, scene.height)/2;
-    out.push({axis:"x", at:scene.width/2-r, kind:"circle"});
-    out.push({axis:"x", at:scene.width/2+r, kind:"circle"});
-    out.push({axis:"y", at:scene.height/2-r, kind:"circle"});
-    out.push({axis:"y", at:scene.height/2+r, kind:"circle"});
+  // src 决定参考线颜色：face=表盘中心/边界（青色）、circle=圆的外接方框（青色）、element=其它对象（粉色）
+  out.push({axis:"x", at:0, kind:"edge", src:"face"});
+  out.push({axis:"x", at:scene.width/2, kind:"center", src:"face"});
+  out.push({axis:"x", at:scene.width, kind:"edge", src:"face"});
+  out.push({axis:"y", at:0, kind:"edge", src:"face"});
+  out.push({axis:"y", at:scene.height/2, kind:"center", src:"face"});
+  out.push({axis:"y", at:scene.height, kind:"edge", src:"face"});
+  {
+    // 圆表的边界就是圆：吸附目标是圆的外接方框（不是方形的四条边，否则元素会落到看不见的角上）
+    var fc = faceCircle(scene.width, scene.height);
+    out.push({axis:"x", at:fc.cx-fc.r, kind:"circle", src:"circle"});
+    out.push({axis:"x", at:fc.cx+fc.r, kind:"circle", src:"circle"});
+    out.push({axis:"y", at:fc.cy-fc.r, kind:"circle", src:"circle"});
+    out.push({axis:"y", at:fc.cy+fc.r, kind:"circle", src:"circle"});
   }
   scene.elements.forEach(function(el){
     if (exceptIds.indexOf(el.id) >= 0) return;
     if (!isVisible(el)) return;
     var b = el.bounds;
-    out.push({axis:"x", at:b.x, kind:"element"});
-    out.push({axis:"x", at:b.x+b.w/2, kind:"center"});
-    out.push({axis:"x", at:b.x+b.w, kind:"element"});
-    out.push({axis:"y", at:b.y, kind:"element"});
-    out.push({axis:"y", at:b.y+b.h/2, kind:"center"});
-    out.push({axis:"y", at:b.y+b.h, kind:"element"});
+    out.push({axis:"x", at:b.x, kind:"element", src:"element"});
+    out.push({axis:"x", at:b.x+b.w/2, kind:"center", src:"element"});
+    out.push({axis:"x", at:b.x+b.w, kind:"element", src:"element"});
+    out.push({axis:"y", at:b.y, kind:"element", src:"element"});
+    out.push({axis:"y", at:b.y+b.h/2, kind:"center", src:"element"});
+    out.push({axis:"y", at:b.y+b.h, kind:"element", src:"element"});
   });
   return out;
 }
@@ -2263,15 +2516,15 @@ function applySnap(el, bounds, targets, bypass){
   if (best.dx !== null){
     bounds.x += best.dx;
     xs = [bounds.x, bounds.x+bounds.w/2, bounds.x+bounds.w];
-    targets.forEach(function(t){ if (t.axis==="x" && xs.some(function(v){ return Math.abs(t.at-v) < .01; })) best.gx.push(t.at); });
+    targets.forEach(function(t){ if (t.axis==="x" && xs.some(function(v){ return Math.abs(t.at-v) < .01; })) best.gx.push(t); });
   }
   if (best.dy !== null){
     bounds.y += best.dy;
     ys = [bounds.y, bounds.y+bounds.h/2, bounds.y+bounds.h];
-    targets.forEach(function(t){ if (t.axis==="y" && ys.some(function(v){ return Math.abs(t.at-v) < .01; })) best.gy.push(t.at); });
+    targets.forEach(function(t){ if (t.axis==="y" && ys.some(function(v){ return Math.abs(t.at-v) < .01; })) best.gy.push(t); });
   }
-  S.guides = best.gx.map(function(a){ return {axis:"x", at:a}; })
-    .concat(best.gy.map(function(a){ return {axis:"y", at:a}; }));
+  S.guides = best.gx.map(function(t){ return {axis:"x", at:t.at, src:t.src, kind:t.kind}; })
+    .concat(best.gy.map(function(t){ return {axis:"y", at:t.at, src:t.src, kind:t.kind}; }));
   return bounds;
 }
 
@@ -2356,7 +2609,8 @@ function onPointerMove(e){
       els.forEach(function(el){
         if (!caps(el).move.ok) return;              // 锁定元素不跟着动
         var s = S.drag.start.get(el.id);
-        applyBounds(el, {x:s.x+sdx, y:s.y+sdy, w:s.w, h:s.h}, true);
+        var nb = applyCircleClamp(el, {x:s.x+sdx, y:s.y+sdy, w:s.w, h:s.h});
+        applyBounds(el, nb, true);
       });
       S.drag.dx = sdx; S.drag.dy = sdy;
     } else {
@@ -2378,6 +2632,7 @@ function onPointerMove(e){
         S.guides = [];
       }
       nb.w = Math.max(MIN_SIZE, nb.w); nb.h = Math.max(MIN_SIZE, nb.h);
+      nb = applyCircleClamp(one, nb);
       applyBounds(one, nb, true);
     }
     S.drag.moved = true;
@@ -2591,6 +2846,8 @@ function sampleValueFor(item){
 
 /* ================================================================ 顶栏 === */
 function paintTop(){
+  var cb = $("#btnCircle");
+  if (cb){ cb.classList.toggle("on", !!S.circleMask); cb.textContent = S.circleMask ? "圆形遮罩" : "虚线参考圆"; }
   var pkg = S.pkg;
   if (!pkg){
     $("#faceName").textContent = "未打开表盘";
@@ -2631,9 +2888,10 @@ function projectJSON(){
     added: S.added,                             // dir -> { addItemId: true }（用户添加的元素，可移除）
     complication: S.complication || null,       // 预览用：控件槽显示哪一种数值
     artwork: S.artwork || null,                 // 导入的 CorosLink 工程底图（仅预览）
+    bg: JSON.parse(JSON.stringify(S.bg || {})),  // 设计背景（导出时渲染成 background.png）
     backdropColor: S.backdropColor || null,
     live:S.live, time:S.time, values:S.values, backdrop:S.backdrop,
-    showCircle:S.showCircle, showHidden:S.showHidden, syncAll:S.syncAll,
+    showCircle:S.showCircle, circleMask:S.circleMask, clampCircle:S.clampCircle, showHidden:S.showHidden, syncAll:S.syncAll,
     styleOverrides:S.styleOverrides, visibility:S.visibility, locks:S.locks,
     edits:S.edits                               // phase 2b 的重放输入
   };
@@ -2688,11 +2946,15 @@ async function loadProject(file){
     S.added = d.added || {};
     S.complication = d.complication || null;
     S.artwork = d.artwork || null; S.backdropColor = d.backdropColor || "#000000";
+    if (d.bg) S.bg = d.bg;
+    loadBgImage();
     loadArtwork();
     S.tree = d.tree && S.pkg.resolutions.some(function(r){return r.dir===d.tree;}) ? d.tree : S.tree;
     S.live = !!d.live; S.time = d.time || S.time; S.values = d.values || {};
     S.backdrop = d.backdrop || "white";
     S.showCircle = d.showCircle !== false; S.showHidden = !!d.showHidden;
+    S.circleMask = d.circleMask !== undefined ? !!d.circleMask : (d.showCircle !== false);
+    S.clampCircle = d.clampCircle || "off";
     S.syncAll = d.syncAll !== false;
     S.styleOverrides = d.styleOverrides || {}; S.visibility = d.visibility || {};
     S.locks = d.locks || {}; S.edits = d.edits || [];
@@ -2808,6 +3070,199 @@ async function doAdd(item){
   toast("已添加「" + item.label + "」，写入 " + item.keys.length + " 个键" + (fresh.length ? "（已选中）" : ""));
 }
 
+/* ==================================================== 对齐 / 分布 / 贴表盘 === */
+/* 表盘是圆的：贴边贴的是**圆的外接方框**（左/右 = cx∓r，上/下 = cy∓r），居中是居到圆心。
+ * 照方形的 0 / faceSize 贴，元素会落在圆表看不见的四个角上。 */
+var SAFE_INNER = 0.9;                                  // 安全区圆 = 可视圆内缩 10%
+function clampCircleRadius(scene, which){
+  var r = Math.min(scene.width, scene.height)/2;
+  return which === "safe" ? r*SAFE_INNER : r;
+}
+/** 把 box 收进圆内：尺寸不变，沿半径方向推回，直到四角都在圆内。 */
+function clampBoxToCircle(box, scene, which){
+  var r = clampCircleRadius(scene, which), cx = scene.width/2, cy = scene.height/2;
+  var bx = box.x + box.w/2 - cx, by = box.y + box.h/2 - cy, hw = box.w/2, hh = box.h/2;
+  function out(k){ var ox = Math.abs(bx)*k + hw, oy = Math.abs(by)*k + hh; return Math.sqrt(ox*ox + oy*oy) > r + 0.001; }
+  if (!out(1)) return { box: box, clamped: false };
+  var lo = 0, hi = 1;
+  for (var i=0;i<24;i++){ var mid = (lo+hi)/2; if (out(mid)) hi = mid; else lo = mid; }
+  return { box: Object.assign({}, box, { x: Math.round(cx + bx*lo - hw), y: Math.round(cy + by*lo - hh) }), clamped: true };
+}
+/** 拖动/缩放结束时统一走一遍约束。 */
+function applyCircleClamp(el, bounds){
+  if (!S.clampCircle || S.clampCircle === "off") return bounds;
+  var res = clampBoxToCircle(bounds, S.scene, S.clampCircle);
+  S.clampHint = res.clamped;
+  return res.box;
+}
+function alignSelection(mode){
+  var els = selectedEls(); if (els.length < 2) return;
+  var box = unionBounds(els);
+  var c = faceCircle(S.scene.width, S.scene.height);
+  pushUndo();
+  var moved = 0;
+  els.forEach(function(el){
+    if (!caps(el).move.ok) return;
+    var b = el.bounds, nx = b.x, ny = b.y;
+    if (mode === "left") nx = box.x;
+    else if (mode === "right") nx = box.x + box.w - b.w;
+    else if (mode === "hcenter") nx = box.x + box.w/2 - b.w/2;
+    else if (mode === "top") ny = box.y;
+    else if (mode === "bottom") ny = box.y + box.h - b.h;
+    else if (mode === "vcenter") ny = box.y + box.h/2 - b.h/2;
+    else if (mode === "centerFace") { nx = c.cx - b.w/2; }       // 贴表盘：水平居中 = 圆心
+    else if (mode === "middleFace") { ny = c.cy - b.h/2; }
+    if (nx !== b.x || ny !== b.y){ applyBounds(el, {x:Math.round(nx), y:Math.round(ny), w:b.w, h:b.h}); moved++; }
+  });
+  render();
+  toast("已对齐 " + moved + " 个元素（" + mode + "）");
+}
+/** G3：贴表盘 —— 按圆的外接方框，不是方形的四边。 */
+function snapSelectionToFace(where){
+  var els = selectedEls(); if (!els.length) return;
+  var sc = S.scene, c = faceCircle(sc.width, sc.height);
+  pushUndo();
+  var moved = 0;
+  els.forEach(function(el){
+    if (!caps(el).move.ok) return;
+    var b = el.bounds, nx = b.x, ny = b.y;
+    if (where === "left") nx = c.cx - c.r;
+    else if (where === "right") nx = c.cx + c.r - b.w;
+    else if (where === "top") ny = c.cy - c.r;
+    else if (where === "bottom") ny = c.cy + c.r - b.h;
+    else if (where === "hcenter") nx = c.cx - b.w/2;
+    else if (where === "vcenter") ny = c.cy - b.h/2;
+    applyBounds(el, {x:Math.round(nx), y:Math.round(ny), w:b.w, h:b.h});
+    moved++;
+  });
+  render();
+  toast("已贴到圆的" + ({left:"左",right:"右",top:"上",bottom:"下",hcenter:"水平居中（圆心）",vcenter:"垂直居中（圆心）"}[where]) + "（" + moved + " 个元素，按圆的外接方框）");
+}
+function distributeSelection(axis, mode){
+  var els = selectedEls(); if (els.length < 3) return;
+  var list = els.filter(function(el){ return caps(el).move.ok; });
+  if (list.length < 3) return;
+  var key = axis === "x" ? "x" : "y";
+  var sizeKey = axis === "x" ? "w" : "h";
+  list.sort(function(a,b){ return (a.bounds[key] + a.bounds[sizeKey]/2) - (b.bounds[key] + b.bounds[sizeKey]/2); });
+  var first = list[0].bounds, last = list[list.length-1].bounds;
+  pushUndo();
+  if (mode === "gap"){
+    // 等间隙：两端不动，中间的重排让相邻空隙相等
+    var inner = list.slice(1, -1);
+    var span = (last[key] + last[sizeKey]) - first[key];
+    var used = list.reduce(function(s2, el){ return s2 + el.bounds[sizeKey]; }, 0);
+    var gap = (span - used) / (list.length - 1);
+    var cur = first[key] + first[sizeKey] + gap;
+    inner.forEach(function(el){
+      var b = el.bounds, nb = {x:b.x, y:b.y, w:b.w, h:b.h};
+      nb[key] = Math.round(cur); cur += b[sizeKey] + gap;
+      applyBounds(el, nb);
+    });
+  } else {
+    // 等中心：中心均匀分布（两端中心不动）
+    var c0 = first[key] + first[sizeKey]/2, c1 = last[key] + last[sizeKey]/2;
+    var step = (c1 - c0) / (list.length - 1);
+    list.forEach(function(el, i){
+      var b = el.bounds, nb = {x:b.x, y:b.y, w:b.w, h:b.h};
+      nb[key] = Math.round(c0 + step*i - b[sizeKey]/2);
+      applyBounds(el, nb);
+    });
+  }
+  render();
+  toast("已" + (mode === "gap" ? "等间隙" : "等中心") + (axis === "x" ? "水平" : "垂直") + "分布 " + list.length + " 个元素");
+}
+/** G4：把选中的 N 个元素沿圆周等角分布（半径 / 起始角可调，默认从 12 点开始、顺时针）。 */
+function arrangeOnRing(radius, startDeg){
+  var els = selectedEls(); if (els.length < 2) return;
+  var sc = S.scene, c = faceCircle(sc.width, sc.height);
+  var R = Math.max(4, Math.round(radius));
+  var a0 = (startDeg == null ? -90 : startDeg) * Math.PI/180;
+  var list = els.slice().sort(function(a,b){
+    var ca = Math.atan2(a.bounds.y + a.bounds.h/2 - c.cy, a.bounds.x + a.bounds.w/2 - c.cx);
+    var cb2 = Math.atan2(b.bounds.y + b.bounds.h/2 - c.cy, b.bounds.x + b.bounds.w/2 - c.cx);
+    return ca - cb2;
+  });
+  pushUndo();
+  var placed = [];
+  list.forEach(function(el, i){
+    if (!caps(el).move.ok) return;
+    var a = a0 + i*2*Math.PI/list.length;
+    var px = c.cx + Math.cos(a)*R, py = c.cy + Math.sin(a)*R;
+    var b = el.bounds;
+    var nx = Math.round(px - b.w/2), ny = Math.round(py - b.h/2);
+    applyBounds(el, {x:nx, y:ny, w:b.w, h:b.h});
+    placed.push(el.id + "@(" + nx + "," + ny + ")");
+  });
+  S.ringGuide = { r: R, angle: startDeg == null ? -90 : startDeg };
+  render();
+  toast("已沿圆周排布 " + placed.length + " 个元素（半径 " + R + "，起始 " + (startDeg == null ? -90 : startDeg) + "°）");
+}
+
+/* ============================================================ 背景（可导出） === */
+/* 设计背景 = 纯色 / 两色渐变（角度可调）/ 图片。它不是纯预览效果：导出时按每棵树的尺寸
+ * 渲染成 PNG 写回该树的 background.png（原本为空时同时写 background_icon / _pos），
+ * 所以手表上看到的就是这里的背景 —— 白字设计必须靠它才有对比度。 */
+function bgMode(m){ S.bg = Object.assign({}, S.bg, { mode: m }); if (m === "image") loadBgImage(); render(); openBgDialog(); }
+function readImageAsDataUrl(file, cb){
+  var fr = new FileReader();
+  fr.onload = function(){ cb(String(fr.result)); };
+  fr.onerror = function(){ toast("读不到图片：" + file.name, 4000); };
+  fr.readAsDataURL(file);
+}
+function openBgDialog(){
+  var card = $("#bgCard");
+  var bg = S.bg || {};
+  var out = [];
+  out.push('<h2>背景</h2>');
+  out.push('<div class="sub">这一层是<b>设计的一部分、可以导出</b>：导出时按每棵树的尺寸渲染成 PNG，'
+    + '写回该树的 <code>background.png</code>（<code>background_icon</code> / <code>background_icon_pos</code> 原本为空时会一并写上）。'
+    + '所以手表上的背景就是这里设的样子。</div>');
+  function modes(){
+    return [["none","无（用表盘自带的背景）"],["color","纯色"],["gradient","两色渐变"],["image","导入图片"]];
+  }
+  out.push('<div class="field"><label class="fixed">类型</label><div style="grid-column:2/-1;display:flex;gap:12px;flex-wrap:wrap">'
+    + modes().map(function(m){
+        return '<label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">'
+          + '<input type="radio" name="bgMode" value="' + m[0] + '"' + (bg.mode === m[0] ? ' checked' : '') + '>' + esc(m[1]) + '</label>';
+      }).join("") + '</div><span></span></div>');
+  out.push('<div class="field"><label class="fixed">纯色</label><div style="grid-column:2/-1"><input type="color" id="bgColor" value="'
+    + esc(normaliseHex(bg.color) || "#000000") + '"></div><span></span></div>');
+  out.push('<div class="field"><label class="fixed">渐变起</label><div style="grid-column:2/-1"><input type="color" id="bgFrom" value="'
+    + esc(normaliseHex(bg.from) || "#101828") + '"></div><span></span></div>');
+  out.push('<div class="field"><label class="fixed">渐变止</label><div style="grid-column:2/-1"><input type="color" id="bgTo" value="'
+    + esc(normaliseHex(bg.to) || "#2b6cff") + '"></div><span></span></div>');
+  out.push('<div class="field"><label class="fixed">渐变角度</label><div style="grid-column:2/-1;display:flex;gap:8px;align-items:center">'
+    + '<input type="range" id="bgAngle" min="0" max="360" step="1" value="' + (bg.angle == null ? 90 : bg.angle) + '" style="flex:1">'
+    + '<span class="sub" id="bgAngleVal">' + (bg.angle == null ? 90 : bg.angle) + '°</span></div><span></span></div>');
+  out.push('<div class="field"><label class="fixed">图片</label><div style="grid-column:2/-1;display:flex;gap:8px;align-items:center">'
+    + '<input type="file" id="bgFile" accept="image/*" style="flex:1">'
+    + (bg.image ? '<span class="sub">' + esc(bg.name || "已导入") + '</span>' : '') + '</div><span></span></div>');
+  out.push('<div class="sub" style="margin-top:6px">角度：0° = 从左到右，90° = 从上到下（默认）。图片按 cover 铺满整棵树（和表盘自带背景图的贴法一致）。</div>');
+  card.innerHTML = '<div id="bgBody">' + out.join("") + '</div>'
+    + '<div id="bgActions"><button class="btn primary" id="bgClose">完成</button>'
+    + '<button class="btn" id="bgClear">清除背景</button>'
+    + '<span class="sub" style="margin:0 0 0 8px">改动立刻反映到画布，也会随工程 JSON 保存</span></div>';
+  $("#bgClose").onclick = function(){ $("#bgModal").classList.remove("on"); };
+  $("#bgClear").onclick = function(){ S.bg = Object.assign({}, S.bg, { mode:"none", image:null, name:"" }); S.bgImage = null; render(); openBgDialog(); };
+  Array.prototype.forEach.call(card.querySelectorAll('input[name=bgMode]'), function(r){
+    r.onchange = function(){ if (r.checked) bgMode(r.value); };
+  });
+  var cEl = $("#bgColor"); if (cEl) cEl.oninput = function(){ S.bg.color = cEl.value; render(); };
+  var fEl = $("#bgFrom"); if (fEl) fEl.oninput = function(){ S.bg.from = fEl.value; render(); };
+  var tEl = $("#bgTo"); if (tEl) tEl.oninput = function(){ S.bg.to = tEl.value; render(); };
+  var aEl = $("#bgAngle"); if (aEl) aEl.oninput = function(){ S.bg.angle = Number(aEl.value); $("#bgAngleVal").textContent = aEl.value + "°"; render(); };
+  var fileEl = $("#bgFile"); if (fileEl) fileEl.onchange = function(){
+    var f = fileEl.files && fileEl.files[0]; if (!f) return;
+    readImageAsDataUrl(f, function(url){
+      S.bg = Object.assign({}, S.bg, { mode:"image", image:url, name:f.name });
+      loadBgImage(); render(); openBgDialog();
+      toast("背景图片已导入（导出时会按每棵树的尺寸写入 background.png）", 4000);
+    });
+  };
+  $("#bgModal").classList.add("on");
+}
+
 /* ================================================= 导入 CorosLink 工程 === */
 /* 映射全部按 CorosLink 自己的字段语义来（与 .scratch/test/project.mjs 里已经
  * 验证过 IoU 0.91 的那套一致）：
@@ -2822,7 +3277,7 @@ async function doAdd(item){
  */
 
 var IMPORT_IGNORED_REASONS = {
-  artwork: "artwork（800×800 黑色圆）是 CorosLink 工程里的独立图层，本工具的导出只能改 config.txt 与已有贴图，改不了 background.png；已作为预览底图使用。",
+  artwork: "artwork 已作为「背景图片」导入（可导出：导出时按每棵树的尺寸渲染成 PNG 写回 background.png）。",
   artworkLayerOrder: "图层顺序是 CorosLink 的编辑器概念，config.txt 里没有对应字段。",
   backgroundElements: "模板背景元素（CorosLink 自己的图层模型）没有对应的 config 键。",
   designSprites: "designSprites 是 CorosLink 生成/替换的贴图集合，本工具不导入（如需换贴图请在导出的包里替换 PNG）。",
@@ -2878,6 +3333,8 @@ function planCorosLinkImport(proj){
     });
   });
   if (Object.keys(d.layerColors || {}).length) applied.push("layerColors：" + Object.keys(d.layerColors).join("、") + " → 对应的 *_font_color 键");
+  if (d.artwork && d.artwork.dataUrl) applied.push("artwork：作为「背景图片」导入（可导出 —— 导出时按每棵树的尺寸渲染成 background.png）");
+  if (d.backgroundColor) applied.push("backgroundColor " + d.backgroundColor + "：作为「纯色背景」导入（可导出）");
   var op = Object.keys(d.layerOpacities || {}).filter(function(k){ return Math.abs((d.layerOpacities[k]||1) - 1) > 1e-6; });
   op.forEach(function(k){ previewOnly.push("layerOpacities." + k + " = " + d.layerOpacities[k] + "：不透明度没有 config 键，只能留在预览（会出现在导出对话框的「无法导出」里）"); });
   var vis = Object.keys(d.layerVisibility || {}).filter(function(k){ return d.layerVisibility[k] === false; });
@@ -3135,13 +3592,19 @@ async function applyCorosLinkImport(proj){  var d = proj.design || {};
     }
   }
 
-  // 7) artwork -> 预览底图（导不出去，说清楚）
-  if (d.artwork && d.artwork.dataUrl) {
+  // 7) 背景：artwork 导入成「背景图片」、backgroundColor 导入成「纯色背景」——两者都
+  //    是可导出的（导出时按每棵树的尺寸渲染成 background.png），不是纯预览效果。
+  var artworkUsable = d.artwork && d.artwork.dataUrl ? await artworkHasPixels(d.artwork.dataUrl) : false;
+  if (artworkUsable) {
+    S.bg = Object.assign({}, S.bg, { mode:"image", image:d.artwork.dataUrl, name:"CorosLink artwork" });
     S.artwork = d.artwork.dataUrl;
     S.backdrop = "artwork";
     $("#backdrop").value = "artwork";
     loadArtwork();          // 底图是异步加载的，不调用的话预览里永远是深灰占位
+    loadBgImage();
   } else if (d.backgroundColor) {
+    if (d.artwork && d.artwork.dataUrl) toast("工程里的 artwork 是一张全透明空图，已忽略；背景用 backgroundColor " + d.backgroundColor, 6000);
+    S.bg = Object.assign({}, S.bg, { mode:"color", color:String(d.backgroundColor) });
     var hexBg = String(d.backgroundColor).toLowerCase();
     S.backdrop = hexBg === "#000000" ? "black" : hexBg === "#ffffff" ? "white" : "custom";
     S.backdropColor = hexBg;
@@ -3431,7 +3894,9 @@ async function openExportDialog(){
         time: frozenTime, values: frozenValues,
         styleOverrides: projection.overrides,
         visibility: S.visibility,
-        showHidden: false
+        showHidden: false,
+        // 设计背景也是设计的一部分（导出后它就是 background.png），两边都要画上
+        backdrop: (S.bg && S.bg.mode && S.bg.mode !== "none") ? "design" : null
       });
     });
     console.log("[导出准备] 校验基准 = 可导出子集；已排除：" + (projection.dropped.length ? projection.dropped.join("、") : "无"));
@@ -3445,7 +3910,10 @@ async function openExportDialog(){
       scaleBake: bakeScale, scaleBaked: bakedTrees ? bakedTrees.baked : [],
       hasCompiledBin: !!S.pkg.hasCompiledBin, treeOrder: dirs,
       faceName: (S.info && S.info.m_name) || S.zipName,
-      time: frozenTime, values: frozenValues, beforeCanvases: beforeCanvases
+      time: frozenTime, values: frozenValues, beforeCanvases: beforeCanvases,
+      // 背景：用和预览完全同一个函数按每棵树的尺寸渲染（导出器负责写回 background.png）
+      paintBackground: (S.bg && S.bg.mode && S.bg.mode !== "none") ? paintDesignBg : null,
+      backgroundMode: (S.bg && S.bg.mode) || "none"
     };
     step("导出前画布就绪");
     S.exportCtx = { input: input, plan: null, result: null, verify: null,
@@ -3504,6 +3972,7 @@ function renderExportDialog(){
     chips.push('<span class="chiplet' + (st.color?' g':'') + '">' + st.color + ' 项颜色</span>');
     chips.push('<span class="chiplet' + (st.hidden?' g':'') + '">' + st.hidden + ' 项隐藏' + (st.hiddenKeys.length ? '（' + st.hiddenKeys.length + ' 个键清空）' : '') + '</span>');
     chips.push('<span class="chiplet' + (st.baked?' g':'') + '">' + st.baked + ' 个字形贴图重建</span>');
+    if (st.background) chips.push('<span class="chiplet g">背景 → background.png</span>');
     if (st.conflicts.length) chips.push('<span class="chiplet y">' + st.conflicts.length + ' 个键被多个元素争用</span>');
     out.push('<div class="exTree"><div class="t"><b>' + esc(p.dir) + '</b><span>' + st.keyCount + ' 个键写入</span></div>'
       + '<div class="sum">' + chips.join('') + '</div>');
@@ -3547,11 +4016,13 @@ function renderExportDialog(){
     out.push('<div class="verdict ' + (v.ok ? 'ok' : 'bad') + '">'
       + (v.ok ? '✔ 校验通过（全部树 IoU ≥ 0.97）' : '✘ 未通过校验：有树的 IoU < 0.97，说明导出结果与预览不一致，请查看下表')
       + '</div>');
-    out.push('<table class="exT"><tr><th>树</th><th>尺寸</th><th>IoU</th><th>仅预览有</th><th>仅导出有</th><th>最大元素偏差</th><th>结论</th></tr>');
+    out.push('<table class="exT"><tr><th>树</th><th>尺寸</th><th>IoU</th><th>逐像素一致率</th><th>仅预览有</th><th>仅导出有</th><th>最大元素偏差</th><th>结论</th></tr>');
     v.trees.forEach(function(t){
       var sc = ctx.input.scenes[t.dir];
       out.push('<tr><td>' + esc(t.dir) + '</td><td>' + (sc ? sc.width + '×' + sc.height : '?') + '</td>'
-        + '<td>' + t.iou.toFixed(4) + '</td><td>' + t.onlyBefore + '</td><td>' + t.onlyAfter + '</td>'
+        + '<td>' + t.iou.toFixed(4) + '</td>'
+        + '<td>' + (t.match8 != null ? (t.match8 * 100).toFixed(2) + '%' : '—') + '</td>'
+        + '<td>' + t.onlyBefore + '</td><td>' + t.onlyAfter + '</td>'
         + '<td>' + t.worstElementDelta.toFixed(2) + ' px</td>'
         + '<td>' + (t.pass ? '<span style="color:#7fd3a3">通过</span>' : '<span style="color:#f0a0a0">未通过</span>') + '</td></tr>');
     });
@@ -3666,7 +4137,61 @@ function bindUI(){
   $("#btnZoomIn").onclick = function(){ setZoom(S.zoom*1.25); };
   $("#btnZoomOut").onclick = function(){ setZoom(S.zoom/1.25); };
   $("#backdrop").addEventListener("change", function(){ S.backdrop = $("#backdrop").value; render(); });
-  $("#btnCircle").onclick = function(){ S.showCircle = !S.showCircle; $("#btnCircle").classList.toggle("on", S.showCircle); render(); };
+  /* ---- 对齐 / 分布 / 贴表盘 / 沿圆周：常驻工具栏，无意义时禁用并说明原因 ---- */
+  function syncAlignBar(){
+    var n = S.sel.length;
+    var canAlign = n >= 2, canDist = n >= 3, canFace = n >= 1, canRing = n >= 2;
+    Array.prototype.forEach.call(document.querySelectorAll("#alignBar [data-al]"), function(b){
+      b.disabled = !canAlign;
+      b.title = canAlign ? b.title.replace(/（.*$/, "") + "（已选 " + n + " 个）" : "对齐需要至少 2 个元素（当前 " + n + " 个）";
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("#alignBar [data-ds]"), function(b){
+      b.disabled = !canDist;
+      b.title = canDist ? b.title.replace(/（.*$/, "") + "（已选 " + n + " 个）" : "分布需要至少 3 个元素（当前 " + n + " 个）";
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("#alignBar [data-fc]"), function(b){ b.disabled = !canFace; });
+    var rr = $("#rgRun"); if (rr) { rr.disabled = !canRing; rr.title = canRing ? "把选中的 " + n + " 个元素沿圆周等角排布" : "沿圆周排布需要至少 2 个元素（当前 " + n + " 个）"; }
+    var cs = $("#clampSel"); if (cs && cs.value !== (S.clampCircle || "off")) cs.value = S.clampCircle || "off";
+    var hint = $("#alignHint");
+    if (hint) hint.textContent = n === 0 ? "先在画布或在左栏选元素；对齐要 ≥2、分布要 ≥3。"
+      : (n === 1 ? "已选 1 个：可以贴表盘 / 居中到圆心；对齐要 ≥2、分布要 ≥3。"
+      : (n === 2 ? "已选 2 个：对齐可用；分布要 ≥3。" : "已选 " + n + " 个：对齐 / 分布 / 沿圆周都可用。"));
+    var rEl = $("#rgR");
+    if (rEl && !rEl.value){
+      var sc = S.scene; if (sc) rEl.value = Math.round(Math.min(sc.width, sc.height)*0.42);
+    }
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("#alignBar [data-al]"), function(b){
+    b.onclick = function(){ if (b.disabled) return; alignSelection(b.dataset.al); };
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("#alignBar [data-ds]"), function(b){
+    b.onclick = function(){ if (b.disabled) return; var t = b.dataset.ds.split(":"); distributeSelection(t[0], t[1]); };
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("#alignBar [data-fc]"), function(b){
+    b.onclick = function(){ if (b.disabled) return; snapSelectionToFace(b.dataset.fc); };
+  });
+  var rgBtn = $("#rgRun");
+  if (rgBtn) rgBtn.onclick = function(){
+    if (rgBtn.disabled) return;
+    var sc = S.scene; if (!sc) return;
+    var defR = Math.round(Math.min(sc.width, sc.height)*0.42);
+    arrangeOnRing(Number($("#rgR").value || defR), Number($("#rgA").value || -90));
+  };
+  var clampSel = $("#clampSel");
+  if (clampSel) clampSel.onchange = function(){ S.clampCircle = clampSel.value; S.clampHint = false; render(); };
+  $("#alignBar").addEventListener("mouseover", function(e){ var b = e.target.closest(".btn"); if (b && b.disabled) b.title = b.title; });
+  window.__syncAlignBar = syncAlignBar;
+
+  $("#btnBg").onclick = openBgDialog;
+  $("#bgModal").onclick = function(e){ if (e.target.id === "bgModal") $("#bgModal").classList.remove("on"); };
+  $("#btnCircle").onclick = function(){
+    S.circleMask = !S.circleMask;
+    S.showCircle = S.circleMask;              // 遮罩开=不画虚线；关=画虚线参考（旧行为）
+    $("#btnCircle").classList.toggle("on", S.circleMask);
+    $("#btnCircle").textContent = S.circleMask ? "圆形遮罩" : "虚线参考圆";
+    toast(S.circleMask ? "圆形遮罩已开：圆外内容会被裁掉（手表上本来也看不见）" : "遮罩已关：退回虚线参考圆，圆外内容照常显示", 3500);
+    render();
+  };
   $("#btnHidden").onclick = function(){ S.showHidden = !S.showHidden; $("#btnHidden").classList.toggle("on", S.showHidden); render(); };
   $("#search").addEventListener("input", function(){ S.filter = $("#search").value; syncList(); });
 
@@ -3675,6 +4200,13 @@ function bindUI(){
     var row = e.target.closest(".row"); if (!row) return;
     var id = row.dataset.id;
     var act = e.target.dataset ? e.target.dataset.act : null;
+    if (act === "enable"){
+      // 未启用项：一键启用（和「添加」菜单里的同名项走同一条路）
+      var item = (buildAddCatalogue(S.tree) || []).filter(function(x){ return x.id === e.target.dataset.add; })[0];
+      if (!item || item.why) { toast("这一项现在不能启用" + (item && item.why ? "：" + item.why : ""), 5000); return; }
+      doAdd(item);
+      return;
+    }
     if (act === "vis"){
       pushUndo();
       S.visibility[id] = !isVisible(S.scene.element(id));

@@ -68,10 +68,24 @@ function pageCompare(input) {
   // ---- 我们的渲染：工程 artwork 当底图，再画表盘（与 phase 1 完全一致的口径）
   const canvas = mkCanvas();
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  // 底：设计背景（纯色/渐变/图片）——CorosLink 的 preview.png 也是带底渲染的
+  const bg = S.bg || { mode: "none" };
   ctx.fillStyle = "#000000";
   ctx.fillRect(0, 0, size, size);
-  const artDrawn = !!(S.artworkImage && S.artworkImage.naturalWidth);
-  if (artDrawn) ctx.drawImage(S.artworkImage, 0, 0, size, size);
+  let artDrawn = false;
+  if (bg.mode === "color") { ctx.fillStyle = bg.color || "#000000"; ctx.fillRect(0, 0, size, size); artDrawn = true; }
+  else if (bg.mode === "gradient") {
+    const a = ((bg.angle == null ? 90 : bg.angle) - 90) * Math.PI / 180;
+    const len = (Math.abs(size * Math.cos(a)) + Math.abs(size * Math.sin(a))) / 2;
+    const g = ctx.createLinearGradient(size / 2 - Math.cos(a) * len, size / 2 - Math.sin(a) * len,
+                                       size / 2 + Math.cos(a) * len, size / 2 + Math.sin(a) * len);
+    g.addColorStop(0, bg.from || "#000000"); g.addColorStop(1, bg.to || "#ffffff");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, size, size); artDrawn = true;
+  } else if (bg.mode === "image" && S.bgImage && S.bgImage.naturalWidth) {
+    const iw = S.bgImage.naturalWidth, ih = S.bgImage.naturalHeight, k = Math.max(size / iw, size / ih);
+    ctx.drawImage(S.bgImage, (size - iw * k) / 2, (size - ih * k) / 2, iw * k, ih * k);
+    artDrawn = true;
+  }
   const scale = size / scene.width;
   ctx.save();
   ctx.scale(scale, scale);
@@ -165,7 +179,7 @@ function pageCompare(input) {
       const rMask = brightMask(canvas), cMask = brightMask(refCanvas);
       resolve({
         artDrawn: artDrawn,
-        artworkSize: S.artworkImage ? S.artworkImage.naturalWidth + "x" + S.artworkImage.naturalHeight : null,
+        artworkSize: bg.mode + (S.bgImage ? " " + S.bgImage.naturalWidth + "x" + S.bgImage.naturalHeight : ""),
         values: JSON.parse(JSON.stringify(S.values)),
         bright: iou(cMask, rMask),
         dark: iou(darkMask(refCanvas), darkMask(canvas)),
@@ -251,7 +265,6 @@ try {
     (appliedText.match(/layoutOffsets：[^\n]*/) || [""])[0].slice(0, 200));
   const ignoredText = plan.ignored.join("\n");
   const wantIgnored = [
-    ["artwork", /artwork（800×800 黑色圆）/],
     ["staticSeparators", /静态分隔符/],
     ["effectStyles", /文字\/描边效果没有 config 键/],
     ["layerEffects", /图层效果没有 config 键/],
@@ -263,7 +276,11 @@ try {
     ["dateStyles nativeSize/width/height", /dateStyles\.weekday\.nativeSize\/width\/height/]
   ];
   const missing = wantIgnored.filter(([, re]) => !re.test(ignoredText)).map(([k]) => k);
-  check("被忽略字段带着具名原因（artwork/effects/strokes/静态分隔符/贴图覆盖/格子尺寸…）",
+  check("artwork 与 backgroundColor 不再算「会被忽略」：它们变成可导出的背景",
+    plan.applied.some((a) => /artwork/.test(a)) && plan.applied.some((a) => /纯色背景/.test(a))
+      && !plan.ignored.some((i) => /artwork（800×800 黑色圆）/.test(i)),
+    plan.applied.filter((a) => /artwork|纯色背景/.test(a)).join(" | "));
+  check("被忽略字段带着具名原因（effects/strokes/静态分隔符/贴图覆盖/格子尺寸…）",
     missing.length === 0, missing.length ? "缺：" + missing.join(", ") : `${plan.ignored.length} 条`);
   check("layerOpacities / tintLabels / tintIcons 为空 → 无「只能预览」项（dialog 显示「（无）」）",
     plan.previewOnly.length === 0 && /只能作为预览[^]{0,40}（无）/.test(plan.dialogText),
@@ -307,7 +324,8 @@ try {
     return {
       tree: S.tree, edits: S.edits.length, added: JSON.stringify(S.added), undoLen: S.undo.length,
       backdrop: S.backdrop, artwork: !!S.artwork,
-      artworkW: S.artworkImage ? S.artworkImage.naturalWidth : 0,
+      bgMode: (S.bg && S.bg.mode) || "none", bgColor: (S.bg && S.bg.color) || null,
+      artworkW: S.bgImage ? S.bgImage.naturalWidth : 0,
       elIds: sc.elements.map((e) => e.id),
       hourHigh: b("timeDigit:hours.high"), minuteHigh: b("timeDigit:minutes.high"),
       battery: b("metric:battery"), kcal: b("metric:calories"),
@@ -434,8 +452,9 @@ try {
   check("layerVisibility（seconds/complication=false）落成隐藏（seconds 是带前缀的 id，不能漏）",
     after.visSeconds === false && after.visSecondsLow === false && after.visComp === false,
     `seconds.high=${after.visSeconds} seconds.low=${after.visSecondsLow} complication=${after.visComp}；共 ${after.visibilityList.length} 项：${after.visibilityList.join(", ")}`);
-  check("artwork 作为预览底图（backdrop=artwork，图已加载 800×800）",
-    after.backdrop === "artwork" && after.artwork && after.artworkW === 800, `backdrop=${after.backdrop} ${after.artworkW}px`);
+  check("背景：工程里的 artwork 是全透明空图 → 忽略它、用 backgroundColor 作纯色背景（可导出）",
+    after.bgMode === "color" && after.bgColor === "#000000",
+    `mode=${after.bgMode} color=${after.bgColor}`);
   check("新增元素也在场景里（电量/卡路里）",
     after.elIds.indexOf("metric:battery") >= 0 && after.elIds.indexOf("metric:calories") >= 0,
     `元素数 ${after.elIds.length}`);
@@ -510,7 +529,7 @@ try {
     console.log("      数值 pairs " + JSON.stringify(cmp.values));
     check("导入后的设计渲染与 CorosLink preview.png 同量级（掩码 IoU ≥ 0.88，phase 1 基线 " + PHASE1_IOU + "）",
       cmp.dark.iou >= 0.88, `IoU ${cmp.dark.iou.toFixed(4)}（与 phase 1 差 ${(cmp.dark.iou - PHASE1_IOU).toFixed(4)}）`);
-    check("artwork 底图真的画进了对比渲染", cmp.artDrawn, cmp.artworkSize || "(没画)");
+    check("对比渲染里画上了设计背景", cmp.artDrawn, String(cmp.artworkSize || "(没画)"));
     console.log(`      并排图：${sbsP}`);
   }
 
@@ -543,7 +562,16 @@ try {
         // 只列出前后墨迹不一致的元素（导出校验的逐元素读数）
         changed: t.elements.filter((e) => JSON.stringify(e.before) !== JSON.stringify(e.after))
           .map((e) => e.id + " " + (e.before ? e.before.count : "-") + "→" + (e.after ? e.after.count : "-")),
-        els: t.elements.map((e) => e.id)
+        els: t.elements.map((e) => e.id),
+        // 导出包渲染出来的画布：取中心和角落的像素，证明背景（黑底）真的在包里
+        bgPixel: (() => {
+          const im = c.verify.images[t.dir];
+          if (!im) return null;
+          const cv = im.canvas;
+          const g = cv.getContext("2d", { willReadFrequently: true });
+          const at = (x, y) => { const d = g.getImageData(x, y, 1, 1).data; return [d[0], d[1], d[2], d[3]]; };
+          return { center: at(Math.floor(cv.width/2), Math.floor(cv.height/2)), corner: at(2, 2) };
+        })()
       }))
     };
   });
@@ -578,6 +606,10 @@ try {
   check("800 树的校验表里含导入的 电量 / 卡路里",
     !!t800 && t800.els.indexOf("metric:battery") >= 0 && t800.els.indexOf("metric:calories") >= 0,
     t800 ? `${t800.els.length} 个元素` : "(没有 800 树)");
+  check("导入的背景（纯色黑）真的进了导出包：四棵树重渲染的画布都是不透明深色底",
+    verify.trees.every((t) => t.bgPixel && t.bgPixel.center[3] === 255 && t.bgPixel.corner[3] === 255
+      && t.bgPixel.center[0] < 40 && t.bgPixel.center[1] < 40 && t.bgPixel.center[2] < 40),
+    verify.trees.map((t) => `${t.dir}:中心 ${JSON.stringify(t.bgPixel && t.bgPixel.center)}`).join("  "));
   check("四棵树都被处理到（240/260/280/800 都在校验表里，且没有整类元素缺失）",
     verify.trees.length === 4 && verify.trees.every((t) => t.missingAfter.length === 0),
     verify.trees.map((t) => `${t.dir}:${t.els.length}元素/缺${t.missingAfter.length}`).join(", "));
@@ -590,10 +622,10 @@ try {
   })();
   if (zipPath0) {
     const gate = await page.evaluate(pageZipGate, { zipB64: fs.readFileSync(zipPath0).toString("base64") });
-    gate.trees.forEach((t) => console.log(`      ${t.dir}: format=${JSON.stringify(t.config.format)} time_hour_high_font=${JSON.stringify(t.config.hourHighFont)} time_hour_high_pos=${JSON.stringify(t.config.hourHighPos)} IoU=${t.iou != null ? t.iou.toFixed(4) : "?"}`));
-    check("**门禁**：只看导出包（不传 styleOverrides/字体/缩放/可见性）逐树 IoU ≥ 0.97",
-      gate.trees.length === 4 && gate.trees.every((t) => t.iou != null && t.iou >= 0.97),
-      gate.trees.map((t) => `${t.dir}=${t.iou != null ? t.iou.toFixed(4) : "?"}`).join(", "));
+    gate.trees.forEach((t) => console.log(`      ${t.dir}: format=${JSON.stringify(t.config.format)} font=${JSON.stringify(t.config.hourHighFont)} pos=${JSON.stringify(t.config.hourHighPos)} IoU=${t.iou != null ? t.iou.toFixed(4) : "?"} 逐像素一致率=${t.match != null ? (t.match * 100).toFixed(2) + "%" : "?"}`));
+    check("**门禁**：只看导出包（不传 styleOverrides/字体/缩放/可见性）逐树一致：逐像素 ≥99.5%（有背景时 IoU 会退化，逐像素才是灵敏口径）",
+      gate.trees.length === 4 && gate.trees.every((t) => t.iou >= 0.97 && (!gate.hasBackground || (t.match8 != null && t.match8 >= 0.995))),
+      gate.trees.map((t) => `${t.dir}=${t.match8 != null ? (t.match8 * 100).toFixed(2) + "%" : "?"}（最差像素 ${t.worstPixel}）`).join(", "));
     check("**门禁**：四棵树都真的切到分开的时分（watchface_time_format=0 + time_hour_*_font/_pos 非空）",
       gate.trees.every((t) => t.config.format === "0" && (t.config.hourHighFont || "").trim() !== "" && /^\{/.test(t.config.hourHighPos || "")),
       gate.trees.map((t) => `${t.dir}:${JSON.stringify(t.config.format)}/${JSON.stringify(t.config.hourHighFont)}`).join("  "));
@@ -625,6 +657,17 @@ try {
     artefact = named;
     const t = (() => { try { return unzip(["-t", artefact]); } catch (e) { return String(e.stdout || e.message); } })();
     check("unzip -t 无错误", /No errors detected/.test(t), t.trim().split("\n").pop().trim());
+    // 背景按「每棵树的尺寸」渲染成 PNG 写回该树的 background.png
+    const pngDims = (entry) => {
+      const buf = execFileSync("/usr/bin/unzip", ["-p", artefact, entry], { maxBuffer: 32 * 1024 * 1024 });
+      if (buf[0] !== 0x89) return null;
+      return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) };
+    };
+    const bgDims = { 240: pngDims("watchface_240x240/background.png"), 800: pngDims("watchface_800x800/background.png") };
+    console.log("      导出的 background.png：" + Object.keys(bgDims).map((k) => `${k} 树 ${bgDims[k] ? bgDims[k].w + "×" + bgDims[k].h : "?"}`).join("  "));
+    check("背景按每棵树的尺寸渲染成 PNG 写回该树的 background.png",
+      bgDims[240] && bgDims[240].w === 240 && bgDims[240].h === 240 && bgDims[800] && bgDims[800].w === 800 && bgDims[800].h === 800,
+      JSON.stringify(bgDims));
     const cfgLine = (entry, key) => {
       const text = execFileSync("/usr/bin/unzip", ["-p", artefact, entry], { maxBuffer: 32 * 1024 * 1024 }).toString("binary");
       const m = new RegExp("\\[" + key + "\\][ \\t]*=[ \\t]*([^\\r\\n]*)").exec(text);
@@ -649,6 +692,10 @@ try {
       `${b800}（预览 ${after.cfg.batteryRect}，中心 ${JSON.stringify(centreOf(b800r))}） / ${k800} / ${h800}`);
     check("被隐藏的秒（layerVisibility.seconds=false）在导出里被清空",
       s800 === "", JSON.stringify(s800));
+    const bgIconKey = cfgLine("watchface_240x240/config.txt", "background_icon");
+    const bgIconPos = cfgLine("watchface_240x240/config.txt", "background_icon_pos");
+    check("background_icon / background_icon_pos 仍然指向那张 PNG（原本为空时会写上）",
+      !!bgIconKey && /background\.png$/i.test(bgIconKey) && !!bgIconPos, `icon=${bgIconKey} pos=${bgIconPos}`);
     check("其他分辨率拿到按比例换算的自身版本（240 非空且与 800 不同）",
       /^\{/.test(b240 || "") && b240 !== b800, String(b240));
 
@@ -755,8 +802,8 @@ try {
     JSON.stringify({ zip: bundle.zip, name: bundle.name, template: bundle.template }));
   check("提示写明这是 CorosLink 工程包，并直接进入导入弹窗",
     /工程包/.test(bundle.toast) && bundle.dialogOn, bundle.toast);
-  check("工程包路径的导入计划与多选路径一致（9 项写入 / 17 项忽略）",
-    bundle.applied === 9 && bundle.ignored === 17, `${bundle.applied}/${bundle.ignored}`);
+  check("工程包路径的导入计划与多选路径一致（11 项写入 / 17 项忽略：含 artwork 与 backgroundColor 变成可导出的背景）",
+    bundle.applied === 11 && bundle.ignored === 17, `${bundle.applied}/${bundle.ignored}`);
   await shot("2c-bundle-dialog.png");
 
   await page.evaluate((t) => { const S = window.CorosFaceStudio.state; S.live = false; S.time = Object.assign({}, t); window.CorosFaceStudio.render(); }, FREEZE);
@@ -768,12 +815,12 @@ try {
     const hh = S.scene.element("timeDigit:hours.high");
     return { tree: S.tree, battery: !!S.scene.element("metric:battery"), kcal: !!S.scene.element("metric:calories"),
       hourX: hh && hh.bounds.x, secondsHidden: S.visibility["timeDigit:seconds.high"] === false,
-      backdrop: S.backdrop, art: S.artworkImage ? S.artworkImage.naturalWidth : 0,
+      bgMode: (S.bg && S.bg.mode) || "none", bgColor: (S.bg && S.bg.color) || null,
       cfg: S.scene.config.get("time_hour_high_pos") };
   });
-  check("工程包导入后的状态与多选路径一致（800 树 / 电量+卡路里 / 隐藏秒 / artwork）",
+  check("工程包导入后的状态与多选路径一致（800 树 / 电量+卡路里 / 隐藏秒 / 黑色背景）",
     bAfter.tree === "watchface_800x800" && bAfter.battery && bAfter.kcal && bAfter.secondsHidden
-      && bAfter.backdrop === "artwork" && bAfter.art === 800, JSON.stringify(bAfter));
+      && bAfter.bgMode === "color" && bAfter.bgColor === "#000000", JSON.stringify(bAfter));
   check("工程包路径的时间也折回到 {191,332}", bAfter.cfg === "{191,332}" && bAfter.hourX === 191,
     `${bAfter.cfg} / x=${bAfter.hourX}`);
   await faceShot("2c-bundle-imported-face.png");

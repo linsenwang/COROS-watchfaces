@@ -606,6 +606,19 @@
         }
       });
 
+      /* 7. 设计背景：渲染成该树的 background.png（build 阶段做），这里登记要写的图标键 */
+      if (input.paintBackground) {
+        per.background = true;
+        var iconValue = String(config.get("background_icon") || "").trim();
+        var iconPath = (iconValue || "background.png").replace(/\\/g, "/");
+        var iconEntry = byName.get(dir + "/" + iconPath);
+        if (!iconValue) { if (setKey("background_icon", iconPath)) per.bgIconKey = "background_icon"; }
+        if (!String(config.get("background_icon_pos") || "").trim()) { if (setKey("background_icon_pos", "{0,0}")) per.bgPosKey = "background_icon_pos"; }
+        if (iconEntry) per.backgroundPath = dir + "/" + iconPath;
+        else unexportable.push({ elementId: "(背景)", kind: "background", feature: "设计背景",
+          why: dir + " 里没有 " + iconPath + " 这个条目；导出器只改值、不插行，所以这棵树画不了背景图片" });
+      }
+
       if (per.newKeys && per.newKeys.length) {
         unexportable.push({ elementId: "(config)", kind: "config", feature: "新增键",
           why: "这些键在原 config.txt 中不存在，本导出器只能改值、不能插行：" + per.newKeys.join("、") });
@@ -632,6 +645,11 @@
         + "固件是按每个字形 PNG 的尺寸排布的，所以格子和布局是一体的：rect 的 W/H 围绕原中心同步放大、"
         + "绝对定位的高低位字形按整组重排（组心不动、互不重叠）、自动对齐时间的「1」步进也按同一倍数放大。"
         + "这三件事都写进了 config.txt。");
+    }
+    if (input.paintBackground) {
+      notes.push("设计背景：按每棵树的尺寸渲染成 PNG，写回该树的 background.png（表盘自带的那张 PNG 会按同一个 cover 规则叠在背景之上，"
+        + "所以模板自己的底纹/形状不会丢）；background_icon / background_icon_pos 原本为空时会一并写上。"
+        + "预览与导出用的是同一段绘制代码，两边一致。");
     }
     if (!bakeScale && scaledInSafeMode.length) {
       notes.push("安全模式：字号缩放不烘焙（格子尺寸不变、布局一点不动），以下元素的放大只留在预览里："
@@ -757,7 +775,7 @@
     var byName = new Map();
     index.entries.forEach(function (e) { byName.set(e.name, e); });
     var replacements = new Map();
-    var report = { trees: {}, baked: [], replaced: [], rootConfigPatched: false, rootConfigSkipped: false };
+    var report = { trees: {}, baked: [], replaced: [], background: [], rootConfigPatched: false, rootConfigSkipped: false };
 
     /* ---- config edits -------------------------------------------------- */
     planSpec.patched.forEach(function (p) {
@@ -791,6 +809,39 @@
       }
     } else if (!planSpec.rootAlias) {
       report.rootConfigSkipped = true;
+    }
+
+    /* ---- 设计背景 ------------------------------------------------------- */
+    if (input.paintBackground) {
+      var bgDirs = planSpec.trees || Object.keys(input.trees);
+      for (var bi = 0; bi < bgDirs.length; bi++) {
+        var bdir = bgDirs[bi];
+        var bPlan = (planSpec.patched || []).filter(function (p) { return p.dir === bdir; })[0];
+        var bTarget = bPlan && bPlan.stats && bPlan.stats.backgroundPath;
+        var bScene = input.scenes[bdir];
+        if (!bTarget || !bScene) continue;
+        var bcanvas = document.createElement("canvas");
+        bcanvas.width = bScene.width; bcanvas.height = bScene.height;
+        var bctx = bcanvas.getContext("2d");
+        input.paintBackground(bctx, bScene.width, bScene.height);
+        // 表盘自带的 background.png 按同一个 cover 规则叠上去（预览里它是 background 元素，
+        // 画在设计背景之上；这里合成进同一张 PNG，顺序与预览一致）。
+        var origBg = byName.get(bTarget);
+        if (origBg) {
+          try {
+            var bBmp = await bitmapFromBytes(origBg.bytes);
+            var bw = bBmp.width || bScene.width, bh = bBmp.height || bScene.height;
+            var bk = Math.max(bScene.width / bw, bScene.height / bh);
+            bctx.drawImage(bBmp, (bScene.width - bw * bk) / 2, (bScene.height - bh * bk) / 2, bw * bk, bh * bk);
+            if (bBmp.close) { try { bBmp.close(); } catch (e2) { /* 忽略 */ } }
+          } catch (e3) { /* 原 PNG 解不开就只用背景 */ }
+        }
+        var bgPng = await pngBytesFromCanvas(bcanvas);
+        if (bgPng.length) {
+          replacements.set(bTarget, bgPng);
+          report.background.push({ tree: bdir, path: bTarget, w: bScene.width, h: bScene.height, bytes: bgPng.length });
+        }
+      }
     }
 
     /* ---- font baking --------------------------------------------------- */
@@ -887,6 +938,25 @@
     return m;
   }
 
+  /**
+   * 逐像素一致率：两个画布 RGBA 完全相同的像素占比。
+   * alpha 掩码 IoU 在「有设计背景」时会退化成整张表盘都是墨（两边都是），失去分辨力，
+   * 所以导出校验同时给出这个指标 —— 它对元素内容始终灵敏。
+   */
+  function matchRatioOf(a, b, tol) {
+    var da = a.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, a.width, a.height).data;
+    var db = b.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, b.width, b.height).data;
+    var t = tol == null ? 0 : tol;
+    var same = 0, total = Math.min(da.length, db.length) / 4, worst = 0;
+    for (var i = 0, p = 0; i < total; i++, p += 4) {
+      var d = Math.max(Math.abs(da[p] - db[p]), Math.abs(da[p + 1] - db[p + 1]),
+                       Math.abs(da[p + 2] - db[p + 2]), Math.abs(da[p + 3] - db[p + 3]));
+      if (d > worst) worst = d;
+      if (d <= t) same++;
+    }
+    return { same: same, total: total, ratio: total ? same / total : 1, worst: worst };
+  }
+
   function iouOf(a, b) {
     var both = 0, onlyA = 0, onlyB = 0;
     var n = Math.min(a.length, b.length);
@@ -953,6 +1023,11 @@
       var mA = alphaMaskOf(beforeCanvas);
       var mB = alphaMaskOf(canvas);
       var cmp = iouOf(mA, mB);
+      var match = matchRatioOf(beforeCanvas, canvas, 0);
+      // 容差 1/255：PNG 编解码与边缘抗锯齿会让个别像素差 1，这不是回归。
+      var match1 = matchRatioOf(beforeCanvas, canvas, 1);
+      // 容差 8/255：真正的回归（位置/字号/内容错了）一定远超这个量级。
+      var match8 = matchRatioOf(beforeCanvas, canvas, 8);
       var w = canvas.width, h = canvas.height;
       var els = [];
       scene.elements.forEach(function (el) {
@@ -985,10 +1060,15 @@
       });
       var missing = [];
       els.forEach(function (e) { if (e.before && !e.after) missing.push(e.id); });
-      var pass = cmp.iou >= 0.97;
+      // 判定：alpha 掩码 IoU ≥ 0.97；有设计背景时，alpha 掩码会退化成"整张表都是墨"，
+      // 这种情况下必须再看逐像素一致率（±8/255 容差）。
+      var needMatch = !!input.paintBackground;
+      var pass = cmp.iou >= 0.97 && (!needMatch || match8.ratio >= 0.995);
       if (!pass) out.ok = false;
       out.trees.push({
         dir: dir, iou: cmp.iou, both: cmp.both, onlyBefore: cmp.onlyOracle, onlyAfter: cmp.onlyRender,
+        match: match.ratio, match1: match1.ratio, match8: match8.ratio, worstPixel: match8.worst,
+        matchSame: match.same, matchTotal: match.total,
         worstElementDelta: worst,
         worstElement: worstEl ? { id: worstEl.id, kind: worstEl.kind, delta: worstEl.delta } : null,
         missingAfter: missing,

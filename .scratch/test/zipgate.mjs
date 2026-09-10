@@ -56,6 +56,23 @@ export function pageZipGate(input) {
       const union = both + onlyBefore + onlyAfter;
       entry.iou = union ? both / union : 1;
       entry.both = both; entry.onlyBefore = onlyBefore; entry.onlyAfter = onlyAfter;
+      // 逐像素一致率：有设计背景时 alpha 掩码会失去分辨力，这个指标始终灵敏
+      const ra = b.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+      const rb = c.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+      let same = 0, same1 = 0, same8 = 0, worst = 0;
+      for (let i = 0, p = 0; i < w * h; i++, p += 4) {
+        const d = Math.max(Math.abs(ra[p] - rb[p]), Math.abs(ra[p + 1] - rb[p + 1]),
+                           Math.abs(ra[p + 2] - rb[p + 2]), Math.abs(ra[p + 3] - rb[p + 3]));
+        if (d > worst) worst = d;
+        if (d === 0) same++;
+        if (d <= 1) same1++;
+        if (d <= 8) same8++;
+      }
+      entry.match = same / (w * h);
+      entry.match1 = same1 / (w * h);
+      entry.match8 = same8 / (w * h);
+      entry.worstPixel = worst;
+      entry.matchSame = same; entry.matchTotal = w * h;
       // 元素清单（导出包里这一棵树到底有什么）——用来确认结构上的改动真的写进去了
       entry.elements = scene.elements.map((e) => e.id);
       entry.config = {
@@ -66,6 +83,8 @@ export function pageZipGate(input) {
       };
       trees.push(entry);
     }
-    return { trees };
+    // 有设计背景时 alpha 掩码会退化，这时逐像素一致率才是判据
+    const hasBg = !!(S.bg && S.bg.mode && S.bg.mode !== "none");
+    return { trees, hasBackground: hasBg };
   });
 }

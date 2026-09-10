@@ -208,12 +208,12 @@ try {
     rectA.verify.ok && rectA.verify.trees.length === 4 && rectA.verify.trees.every((t) => t.iou >= IOU_BAR),
     rectA.verify.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join(", "));
   if (rectA.gate) {
-    console.log("      只读导出包的逐树 IoU：" + rectA.gate.trees.map((t) => `${t.dir}=${t.iou != null ? t.iou.toFixed(4) : "?"}`).join("  "));
+    console.log("      只读导出包：" + rectA.gate.trees.map((t) => `${t.dir} IoU=${t.iou != null ? t.iou.toFixed(4) : "?"} 逐像素=${t.match != null ? (t.match * 100).toFixed(2) + "%" : "?"}`).join("  "));
     rectA.gate.trees.forEach((t) => console.log(`        ${t.dir}: format=${JSON.stringify(t.config.format)} time_hour_high_font=${JSON.stringify(t.config.hourHighFont)} pos=${JSON.stringify(t.config.hourHighPos)}`));
   }
-  check("**门禁**：只看导出包（不传 styleOverrides/字体/缩放/可见性）逐树 IoU ≥ 0.97",
-    !!rectA.gate && rectA.gate.trees.length === 4 && rectA.gate.trees.every((t) => t.iou != null && t.iou >= IOU_BAR),
-    rectA.gate ? rectA.gate.trees.map((t) => `${t.dir}=${t.iou != null ? t.iou.toFixed(4) : "?"}`).join(", ") : "(没跑)");
+  check("**门禁**：只看导出包（不传 styleOverrides/字体/缩放/可见性）逐树 IoU ≥ 0.97 且逐像素一致率 ≥ 99.5%",
+    !!rectA.gate && rectA.gate.trees.length === 4 && rectA.gate.trees.every((t) => t.iou != null && t.iou >= IOU_BAR && (!rectA.gate.hasBackground || t.match8 >= 0.995)),
+    rectA.gate ? rectA.gate.trees.map((t) => `${t.dir}=${t.iou != null ? t.iou.toFixed(4) : "?"}/${t.match != null ? (t.match * 100).toFixed(2) + "%" : "?"}`).join(", ") : "(没跑)");
   check("**门禁**：每棵树都真的切到分开的时分（format=0 + time_hour_*_font/_pos 非空）",
     !!rectA.gate && rectA.gate.trees.every((t) => t.config.format === "0" && (t.config.hourHighFont || "").trim() !== "" && /^\{/.test(t.config.hourHighPos || "")),
     rectA.gate ? rectA.gate.trees.map((t) => `${t.dir}:${JSON.stringify(t.config.format)}/${JSON.stringify(t.config.hourHighFont)}`).join("  ") : "(没跑)");
@@ -331,9 +331,9 @@ try {
   const rectB = await runExport("2c-scalebake-off", false);
   console.log("      逐树 IoU：" + rectB.verify.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join("  "));
   if (rectB.gate) console.log("      只读导出包的逐树 IoU（安全模式）：" + rectB.gate.trees.map((t) => `${t.dir}=${t.iou != null ? t.iou.toFixed(4) : "?"}`).join("  "));
-  check("**门禁**（安全模式）：只看导出包逐树 IoU ≥ 0.97",
-    !!rectB.gate && rectB.gate.trees.length === 4 && rectB.gate.trees.every((t) => t.iou != null && t.iou >= IOU_BAR),
-    rectB.gate ? rectB.gate.trees.map((t) => `${t.dir}=${t.iou != null ? t.iou.toFixed(4) : "?"}`).join(", ") : "(没跑)");
+  check("**门禁**（安全模式）：只看导出包逐树 IoU ≥ 0.97 且逐像素 ≥ 99.5%",
+    !!rectB.gate && rectB.gate.trees.length === 4 && rectB.gate.trees.every((t) => t.iou != null && t.iou >= IOU_BAR && (!rectB.gate.hasBackground || t.match8 >= 0.995)),
+    rectB.gate ? rectB.gate.trees.map((t) => `${t.dir}=${t.iou != null ? t.iou.toFixed(4) : "?"}/${t.match != null ? (t.match * 100).toFixed(2) + "%" : "?"}`).join(", ") : "(没跑)");
   check("安全模式：导出后回读重渲染与预览一致（每棵树 IoU ≥ 0.97）",
     rectB.verify.ok && rectB.verify.trees.every((t) => t.iou >= IOU_BAR),
     rectB.verify.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join(", "));
@@ -422,6 +422,69 @@ try {
         m2.w === Math.round(o.w * 1.6) && m2.h === Math.round(o.h * 1.6),
         `${o.w}×${o.h} → ${m2.w}×${m2.h}`);
     }
+  }
+
+  /* ============ D. 背景：渐变 / 图片 → 导出成 background.png ============ */
+  console.log("\n=== D. 背景（两色渐变 / 导入图片）→ 导出按每棵树写 background.png ===");
+  await openStudio();
+  await (await page.$("#fileInput")).uploadFile(LOWER);
+  await page.waitForFunction(() => !!window.CorosFaceStudio.state.scene && window.CorosFaceStudio.state.zipName.indexOf("LOWER") === 0, { timeout: 120000 });
+  await page.evaluate(() => {
+    const S = window.CorosFaceStudio;
+    Array.from(document.querySelectorAll("#treeChips .chip")).find((c) => c.title.indexOf("watchface_800x800") === 0).click();
+    // 生成一张 8×8 的四色图当"导入图片"
+    const c = document.createElement("canvas"); c.width = 8; c.height = 8;
+    const g = c.getContext("2d");
+    const cols = ["#ff0000", "#00ff00", "#0000ff", "#ffff00"];
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { g.fillStyle = cols[(y < 4 ? 0 : 2) + (x < 4 ? 0 : 1)]; g.fillRect(x, y, 1, 1); }
+    S.state.bg = { mode: "gradient", color: "#000000", from: "#0b1020", to: "#2b6cff", angle: 120, image: c.toDataURL("image/png"), name: "生成的四色图" };
+    S.render();
+  });
+  await new Promise((r) => setTimeout(r, 600));
+  await freezeClock();
+  const rectD = await runExport("2c-bg-gradient", true);
+  console.log("      逐树 IoU：" + rectD.verify.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join("  "));
+  check("背景渐变：导出后回读重渲染与预览一致（每棵树 IoU ≥ 0.97）",
+    rectD.verify.ok === true && rectD.verify.trees.every((t) => t.iou >= IOU_BAR),
+    rectD.verify.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join(", "));
+  check("**门禁**（背景渐变）：只看导出包逐树 IoU ≥ 0.97 且逐像素 ≥ 99.5%",
+    !!rectD.gate && rectD.gate.hasBackground && rectD.gate.trees.every((t) => t.iou >= IOU_BAR && t.match8 >= 0.995),
+    rectD.gate ? rectD.gate.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}/${(t.match8 * 100).toFixed(2)}%`).join(", ") : "(没跑)");
+  if (rectD.artefact) {
+    const zip = rectD.artefact;
+    const made = zipEntries(zip);
+    const bg800 = pngSize(made.get("watchface_800x800/background.png"));
+    const bg240 = pngSize(made.get("watchface_240x240/background.png"));
+    check("背景按每棵树的尺寸写回各自的 background.png（800→800²，240→240²）",
+      bg800 && bg800.w === 800 && bg800.h === 800 && bg240 && bg240.w === 240 && bg240.h === 240,
+      `800 ${bg800 && bg800.w}×${bg800 && bg800.h}；240 ${bg240 && bg240.w}×${bg240 && bg240.h}`);
+    // 渐变：对角两点颜色应该不同（确实被渲染进去了，不是空白图）
+    const px = await page.evaluate(async () => {
+      const S = window.CorosFaceStudio.state.exportCtx;
+      const im = S.verify.images["watchface_800x800"].canvas;
+      const g = im.getContext("2d", { willReadFrequently: true });
+      const at = (x, y) => { const d = g.getImageData(x, y, 1, 1).data; return [d[0], d[1], d[2]]; };
+      return { a: at(30, 30), b: at(770, 770), c: at(400, 400) };
+    });
+    console.log("      导出画布取样：左上 " + JSON.stringify(px.a) + "  中心 " + JSON.stringify(px.c) + "  右下 " + JSON.stringify(px.b));
+    check("渐变真的被渲染进导出包（对角两点颜色不同且都是蓝紫系）",
+      px.a.join(",") !== px.b.join(",") && px.b[2] > px.a[2] && px.b[2] > 120, JSON.stringify(px));
+    // 图片模式
+    const imgMode = await page.evaluate(async () => {
+      const S = window.CorosFaceStudio;
+      S.state.bg = Object.assign({}, S.state.bg, { mode: "image" });
+      window.CorosFaceStudio.render();
+      return true;
+    });
+    await new Promise((r) => setTimeout(r, 400));
+    const rectE = await runExport("2c-bg-image", true);
+    console.log("      图片模式逐树 IoU：" + rectE.verify.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join("  "));
+    check("背景图片：导出后回读重渲染与预览一致（每棵树 IoU ≥ 0.97）",
+      imgMode && rectE.verify.ok === true && rectE.verify.trees.every((t) => t.iou >= IOU_BAR),
+      rectE.verify.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join(", "));
+    check("**门禁**（背景图片）：只看导出包逐树 IoU ≥ 0.97 且逐像素 ≥ 99.5%",
+      !!rectE.gate && rectE.gate.hasBackground && rectE.gate.trees.every((t) => t.iou >= IOU_BAR && t.match8 >= 0.995),
+      rectE.gate ? rectE.gate.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}/${(t.match8 * 100).toFixed(2)}%`).join(", ") : "(没跑)");
   }
 
   check("整个过程无未捕获的页面错误", pageErrors.length === 0, pageErrors.join(" | ") || "0 errors");
