@@ -1,0 +1,762 @@
+/*
+ * import.mjs — phase 2c Task B verification: 导入 CorosLink 工程.
+ *
+ * Drives the real UI: select the face (starter.dat) AND the project
+ * (coroslink-project.json) in one go through #projInput, read the import plan
+ * in the dialog,点击「导入」, then:
+ *
+ *   1. the plan itself (将要导入 / 只能预览 / 会被忽略 with reasons)
+ *   2. the landed state: author-space switch, separateAutoTime fold, metricChanges
+ *      placement by centre fraction + layoutOffsets, styles, visibility, backdrop
+ *   3. bright-ink IoU of the imported 800x800 design against CorosLink's own
+ *      preview.png — same mask/algorithm as phase 1 (project.mjs, baseline 0.9106)
+ *   4. the exported archive: in-app round-trip IoU, unzip -t, the written config
+ *      keys, and CorosLink's own inspectArchive acceptance
+ *   5. one ⌘Z restores every tree / edit record / added map / element id exactly
+ *
+ * Usage: node import.mjs
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import puppeteer from "puppeteer-core";
+import { installWatchdog } from "./watchdog.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..", "..");
+const OUT = path.join(__dirname, "out", "export");
+const SHOTS = path.join(__dirname, "out", "studio");
+const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const PROJECT = "/Users/yangqian/Downloads/LOWER DOWN";
+const FACE = path.join(PROJECT, "starter.dat");
+const PROJ_JSON = path.join(PROJECT, "coroslink-project.json");
+const PREVIEW = path.join(PROJECT, "preview.png");
+const LOWER = path.join(ROOT, "LOWER DOWN-1e23bb3a.zip");
+/* 用户真正拿到的入口：CorosLink 工程包（一个 zip 里同时有工程 json 和内嵌表盘包）。 */
+const BUNDLE = "/Users/yangqian/Downloads/LOWER DOWN.zip";
+/* 工程 JSON 自己读一份：断言里的 layoutOffsets / metric 位置等期望值都来自工程文件本身，
+   不依赖被测代码的中间状态。 */
+const DESIGN = JSON.parse(fs.readFileSync(PROJ_JSON, "utf8")).design;
+/* phase 1 baseline: project.mjs rendered the same project with its own
+ * hand-written composition and scored this bright-ink IoU against preview.png. */
+const PHASE1_IOU = 0.9106;
+const FREEZE = { hour: 8, minute: 35, second: 48, weekdayIndex: 1, month: 9, day: 8 };
+
+fs.mkdirSync(OUT, { recursive: true });
+fs.mkdirSync(SHOTS, { recursive: true });
+
+const results = [];
+function check(name, ok, detail) {
+  results.push({ name, ok: !!ok, detail });
+  console.log(`  ${ok ? "PASS" : "FAIL"}  ${name}${detail != null ? "   " + detail : ""}`);
+}
+function fileUrl(p) { return "file://" + p.split("/").map(encodeURIComponent).join("/"); }
+function unzip(args) { return execFileSync("/usr/bin/unzip", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }); }
+
+/* ============================================================ in-page 工具 === */
+/* 以下三个函数被注入页面执行：渲染对比、亮墨掩码/IoU、区域带表。 */
+function pageCompare(input) {
+  const S = window.CorosFaceStudio.state;
+  const scene = S.scene;
+  const size = input.size;
+
+  function mkCanvas() { const c = document.createElement("canvas"); c.width = size; c.height = size; return c; }
+
+  // ---- 我们的渲染：工程 artwork 当底图，再画表盘（与 phase 1 完全一致的口径）
+  const canvas = mkCanvas();
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.fillStyle = "#000000";
+  ctx.fillRect(0, 0, size, size);
+  const artDrawn = !!(S.artworkImage && S.artworkImage.naturalWidth);
+  if (artDrawn) ctx.drawImage(S.artworkImage, 0, 0, size, size);
+  const scale = size / scene.width;
+  ctx.save();
+  ctx.scale(scale, scale);
+  scene.draw(ctx, {
+    time: input.time,
+    values: S.values,
+    styleOverrides: S.styleOverrides,
+    visibility: S.visibility,
+    visibilityBackground: true
+  });
+  ctx.restore();
+
+  // ---- CorosLink 自己的渲染（preview.png，以 data URL 传入，画布不会被污染）
+  const ref = new Image();
+  const refCanvas = mkCanvas();
+  const rctx = refCanvas.getContext("2d", { willReadFrequently: true });
+
+  function brightMask(c) {
+    const d = c.getContext("2d").getImageData(0, 0, size, size).data;
+    const m = new Uint8Array(size * size);
+    for (let i = 0, p = 0; i < m.length; i++, p += 4) m[i] = d[p] > 140 && d[p + 1] > 140 ? 1 : 0;
+    return m;
+  }
+  /* phase 1 的口径：mask = 不透明且不亮（黑底上的表盘区域）。整体 IoU 主要由黑底决定，
+     这才是能与 project.mjs 报的 0.9103 直接对比的数字；亮墨 IoU 只用来对比区域带。 */
+  function darkMask(c) {
+    const d = c.getContext("2d").getImageData(0, 0, size, size).data;
+    const m = new Uint8Array(size * size);
+    for (let i = 0, p = 0; i < m.length; i++, p += 4) {
+      const lum = (d[p] + d[p + 1] + d[p + 2]) / 3;
+      m[i] = d[p + 3] > 50 && lum < 200 ? 1 : 0;
+    }
+    return m;
+  }
+  function regions(mask) {
+    const rowUsed = new Uint8Array(size);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (mask[y * size + x]) { rowUsed[y] = 1; break; }
+    const raw = [];
+    let y0 = -1;
+    for (let y = 0; y <= size; y++) {
+      const used = y < size && rowUsed[y];
+      if (used && y0 < 0) y0 = y;
+      else if (!used && y0 >= 0) { raw.push([y0, y - 1]); y0 = -1; }
+    }
+    const merged = [];
+    raw.forEach(function (b) {
+      const last = merged[merged.length - 1];
+      if (last && b[0] - last[1] <= 4) last[1] = b[1]; else merged.push(b.slice());
+    });
+    return merged.map(function (b) {
+      const cols = new Uint8Array(size);
+      for (let y = b[0]; y <= b[1]; y++) for (let x = 0; x < size; x++) if (mask[y * size + x]) cols[x] = 1;
+      const runs = [];
+      let x0 = -1;
+      for (let x = 0; x <= size; x++) {
+        const used = x < size && cols[x];
+        if (used && x0 < 0) x0 = x;
+        else if (!used && x0 >= 0) {
+          const last = runs[runs.length - 1];
+          if (last && x0 - last[1] <= 3) last[1] = x - 1; else runs.push([x0, x - 1]);
+          x0 = -1;
+        }
+      }
+      return { y0: b[0], y1: b[1], runs: runs };
+    });
+  }
+  function iou(a, b) {
+    let both = 0, onlyB = 0, onlyA = 0;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] && b[i]) both++; else if (a[i]) onlyA++; else if (b[i]) onlyB++;
+    }
+    const union = both + onlyA + onlyB;
+    return { both: both, onlyCorosLink: onlyA, onlyRenderer: onlyB, iou: union ? both / union : 1 };
+  }
+  function sbs(canvases) {
+    const out = document.createElement("canvas");
+    out.width = size * canvases.length; out.height = size;
+    const c = out.getContext("2d");
+    c.fillStyle = "#ffffff"; c.fillRect(0, 0, out.width, out.height);
+    canvases.forEach(function (x, i) { c.drawImage(x, i * size, 0); });
+    c.strokeStyle = "#00ff00"; c.lineWidth = 2;
+    for (let i = 1; i < canvases.length; i++) { c.beginPath(); c.moveTo(i * size, 0); c.lineTo(i * size, size); c.stroke(); }
+    return out;
+  }
+
+  return new Promise(function (resolve) {
+    ref.onload = function () {
+      rctx.fillStyle = "#000000";
+      rctx.fillRect(0, 0, size, size);
+      rctx.drawImage(ref, 0, 0, size, size);
+      const rMask = brightMask(canvas), cMask = brightMask(refCanvas);
+      resolve({
+        artDrawn: artDrawn,
+        artworkSize: S.artworkImage ? S.artworkImage.naturalWidth + "x" + S.artworkImage.naturalHeight : null,
+        values: JSON.parse(JSON.stringify(S.values)),
+        bright: iou(cMask, rMask),
+        dark: iou(darkMask(refCanvas), darkMask(canvas)),
+        bandsA: regions(cMask),
+        bandsB: regions(rMask),
+        scale: scale,
+        renderPng: canvas.toDataURL("image/png"),
+        refPng: refCanvas.toDataURL("image/png"),
+        sbsPng: sbs([refCanvas, canvas]).toDataURL("image/png")
+      });
+    };
+    ref.onerror = function () { resolve({ error: "could not load the reference image" }); };
+    ref.src = input.refDataUrl;
+  });
+}
+
+/* ==================================================================== 主流程 ==================================================================== */
+const previewB64 = fs.readFileSync(PREVIEW).toString("base64");
+const REF_DATA_URL = "data:image/png;base64," + previewB64;
+
+// 清掉上一次留下的导出包，免得误判成本次产物
+for (const f of fs.readdirSync(OUT)) {
+  if (/\.zip$/.test(f)) { try { fs.unlinkSync(path.join(OUT, f)); } catch (e) { /* ignore */ } }
+}
+
+const wd = installWatchdog(330, "import.mjs");
+const browser = await puppeteer.launch({
+  executablePath: CHROME, headless: true,
+  args: ["--allow-file-access-from-files", "--disable-web-security", "--no-sandbox", "--hide-scrollbars"]
+});
+const pageErrors = [];
+try {
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1600, height: 1000, deviceScaleFactor: 1 });
+  page.on("pageerror", (e) => { pageErrors.push(e.message); console.log("  [pageerror]", e.message); });
+  page.on("console", (m) => { if (m.type() === "error") console.log("    [console.error]", m.text().slice(0, 200)); });
+  const cdp = await page.createCDPSession();
+  await cdp.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: OUT, eventsEnabled: true });
+  await page.goto(fileUrl(path.join(ROOT, "coros-face-studio.html")), { waitUntil: "load" });
+  await page.evaluate(() => document.getElementById("exportModal").classList.remove("on"));
+
+  const shot = (name) => page.screenshot({ path: path.join(SHOTS, name) });
+  const faceShot = async (name) => { const el = await page.$("#face"); if (el) await el.screenshot({ path: path.join(SHOTS, name) }); };
+
+  /* ================= 1. 一次选中 .dat + .json，读出导入计划 ================= */
+  console.log("\n=== 1. 选中 starter.dat + coroslink-project.json（多选），读导入计划 ===");
+  await (await page.$("#projInput")).uploadFile(FACE, PROJ_JSON);
+  await page.waitForFunction(() => !!window.CorosFaceStudio.state.importCtx, { timeout: 180000 });
+  await new Promise((r) => setTimeout(r, 500));
+
+  const face = await page.evaluate(() => {
+    const S = window.CorosFaceStudio.state;
+    return { zip: S.zipName, tree: S.tree, name: S.info && S.info.m_name, template: String((S.info && S.info.o_template_id) || ""), open: !!S.pkg };
+  });
+  check("多选时先打开表盘（starter.dat → LOWER DOWN，模板 260515）",
+    face.open && /^starter\.dat$/i.test(face.zip || "") && /LOWER/.test(face.name || "") && face.template === "260515",
+    JSON.stringify(face));
+
+  const plan = await page.evaluate(() => {
+    const c = window.CorosFaceStudio.state.importCtx;
+    return {
+      masterWidth: c.plan.masterWidth,
+      applied: c.plan.applied, previewOnly: c.plan.previewOnly, ignored: c.plan.ignored,
+      projName: c.proj.name, srcTemplate: String(c.proj.sourceTemplateId),
+      dialogOn: document.getElementById("importModal").classList.contains("on"),
+      dialogText: document.getElementById("importCard").textContent.replace(/\s+/g, " ")
+    };
+  });
+  check("导入弹窗打开并列出三段清单",
+    plan.dialogOn && /将要导入/.test(plan.dialogText) && /只能作为预览/.test(plan.dialogText) && /会被忽略/.test(plan.dialogText),
+    `applied ${plan.applied.length} / preview ${plan.previewOnly.length} / ignored ${plan.ignored.length}`);
+  check("作者空间取自工程的 artwork 尺寸（800）", plan.masterWidth === 800, String(plan.masterWidth));
+  const appliedText = plan.applied.join("\n");
+  check("计划里 metricChanges 用的是渲染器表里的 CorosLink 中心比例",
+    /metricChanges\.battery：按 CorosLink 的中心比例（0\.5,0\.9）/.test(appliedText)
+      && /metricChanges\.calories：按 CorosLink 的中心比例（0\.25,0\.86）/.test(appliedText),
+    (appliedText.match(/metricChanges\.[^\n]*/g) || []).join(" | "));
+  check("计划里说明 separateAutoTime 折回四个位置键 + colon_icon",
+    /separateAutoTime：.*time_hour_\*.*time_minute_\*.*colon_icon/.test(appliedText),
+    (appliedText.match(/separateAutoTime[^\n]*/) || [""])[0].slice(0, 120));
+  check("计划里列出 layoutOffsets 的十组偏移值（作者空间 800）",
+    /layoutOffsets：seconds\(\+0,\+1\) hours\(-38,-243\) minutes\(\+38,-243\)/.test(appliedText) && /battery\(-104,-634\) calories\(\+263,-602\)/.test(appliedText),
+    (appliedText.match(/layoutOffsets：[^\n]*/) || [""])[0].slice(0, 200));
+  const ignoredText = plan.ignored.join("\n");
+  const wantIgnored = [
+    ["artwork", /artwork（800×800 黑色圆）/],
+    ["staticSeparators", /静态分隔符/],
+    ["effectStyles", /文字\/描边效果没有 config 键/],
+    ["layerEffects", /图层效果没有 config 键/],
+    ["layerStrokes", /描边没有 config 键/],
+    ["configAssetOverrides", /configAssetOverrides 指向/],
+    ["designSprites", /designSprites 是 CorosLink/],
+    ["backgroundElements", /模板背景元素/],
+    ["artworkLayerOrder", /图层顺序是 CorosLink 的编辑器概念/],
+    ["dateStyles nativeSize/width/height", /dateStyles\.weekday\.nativeSize\/width\/height/]
+  ];
+  const missing = wantIgnored.filter(([, re]) => !re.test(ignoredText)).map(([k]) => k);
+  check("被忽略字段带着具名原因（artwork/effects/strokes/静态分隔符/贴图覆盖/格子尺寸…）",
+    missing.length === 0, missing.length ? "缺：" + missing.join(", ") : `${plan.ignored.length} 条`);
+  check("layerOpacities / tintLabels / tintIcons 为空 → 无「只能预览」项（dialog 显示「（无）」）",
+    plan.previewOnly.length === 0 && /只能作为预览[^]{0,40}（无）/.test(plan.dialogText),
+    JSON.stringify(plan.previewOnly));
+  await shot("2c-import-dialog.png");
+
+  /* ================= 2. 点击导入，检查落地状态 ============================ */
+  console.log("\n=== 2. 点击「导入」后的落地状态 ===");
+  // 冻结时钟到 preview.png 对应的时刻（live 会每秒覆盖 S.time）
+  await page.evaluate((t) => {
+    const S = window.CorosFaceStudio.state;
+    S.live = false;
+    S.time = Object.assign({}, t);
+    window.CorosFaceStudio.render();
+  }, FREEZE);
+
+  const before = await page.evaluate(() => {
+    const S = window.CorosFaceStudio.state;
+    const sc = S.scene;
+    return {
+      tree: S.tree, edits: S.edits.length, added: JSON.stringify(S.added),
+      undoLen: S.undo.length, artwork: S.artwork,
+      configByTree: JSON.parse(JSON.stringify(S.configByTree)),
+      elIds: sc.elements.map((e) => e.id),
+      values: JSON.stringify(S.values)
+    };
+  });
+  const cfgLen = (m) => Object.keys(m).map((k) => k + ":" + (m[k] || "").length).join(" ");
+  console.log("      导入前 configByTree 长度：" + cfgLen(before.configByTree));
+
+  await page.evaluate(() => document.getElementById("imRun").click());
+  await page.waitForFunction(() => !document.getElementById("loader").classList.contains("on"), { timeout: 300000 });
+  await page.waitForFunction(() => window.CorosFaceStudio.state.tree === "watchface_800x800", { timeout: 60000 });
+  await new Promise((r) => setTimeout(r, 1200));
+
+  const after = await page.evaluate(() => {
+    const S = window.CorosFaceStudio.state;
+    const sc = S.scene;
+    const cfg = sc.config;
+    const b = (id) => { const e = sc.element(id); return e ? { x: e.bounds.x, y: e.bounds.y, w: e.bounds.w, h: e.bounds.h } : null; };
+    return {
+      tree: S.tree, edits: S.edits.length, added: JSON.stringify(S.added), undoLen: S.undo.length,
+      backdrop: S.backdrop, artwork: !!S.artwork,
+      artworkW: S.artworkImage ? S.artworkImage.naturalWidth : 0,
+      elIds: sc.elements.map((e) => e.id),
+      hourHigh: b("timeDigit:hours.high"), minuteHigh: b("timeDigit:minutes.high"),
+      battery: b("metric:battery"), kcal: b("metric:calories"),
+      styles: JSON.parse(JSON.stringify(S.styleOverrides)),
+      visSeconds: S.visibility["timeDigit:seconds.high"],
+      visSecondsLow: S.visibility["timeDigit:seconds.low"],
+      visComp: S.visibility["complication:0"],
+      visibilityList: Object.keys(S.visibility),
+      dateSepEdits: S.edits.filter(function(e){ return e.elementId === "dateSeparator"; })
+        .map(function(e){ return { dx: +(e.after.x - e.before.x).toFixed(2), dy: +(e.after.y - e.before.y).toFixed(2) }; }),
+      editsByKind: S.edits.reduce(function(acc, e){ acc[e.kind] = (acc[e.kind] || 0) + 1; return acc; }, {}),
+      cfg: {
+        batteryRect: cfg.get("battery_level_rect"), batteryFont: cfg.get("battery_level_font"),
+        kcalRect: cfg.get("kcal_rect"), kcalFont: cfg.get("kcal_font"),
+        hourHighPos: cfg.get("time_hour_high_pos"), hourLowPos: cfg.get("time_hour_low_pos"),
+        minuteHighPos: cfg.get("time_minute_high_pos"), minuteLowPos: cfg.get("time_minute_low_pos"),
+        hourHighFont: cfg.get("time_hour_high_font"), colon: cfg.get("colon_icon"),
+        hourHighColor: cfg.get("time_hour_high_font_color"), timeFormat: cfg.get("watchface_time_format"),
+        autoRect: cfg.get("autoalign_time_rect")
+      },
+      configByTree: JSON.parse(JSON.stringify(S.configByTree))
+    };
+  });
+
+  check("导入切到作者空间（主分辨率 = 800 那棵）", after.tree === "watchface_800x800", after.tree);
+
+  // separateAutoTime：期望值独立算一遍（autoalign_time_rect 中心 + 字形/冒号宽度），
+  // 再把 layoutOffsets 的 hours/minutes 位移加上（导入是在主分辨率里做完整套流程的）。
+  const auto = await page.evaluate(() => {
+    const S = window.CorosFaceStudio.state;
+    const cfg = S.scene.config;
+    const r = S.pkg.resolutions.find((x) => x.dir === S.tree);
+    const fname = String(cfg.get("autoalign_time_font") || "").replace(/\\/g, "/");
+    const folder = r.spriteFolders.filter((f) => f.folder === fname)[0];
+    const sample = folder && folder.files[0];
+    const rawColon = String(cfg.get("autoalign_time_colon_icon") || "");
+    const colonRel = rawColon.replace(/\\/g, "/");
+    const ic = r.icons.filter((i) => i.path === S.tree + "/" + colonRel)[0];
+    return { auto: window.CorosWatchface.parseConfigRect(cfg.get("autoalign_time_rect")), font: fname,
+             glyph: sample ? { w: sample.width, h: sample.height } : null,
+             rawColon: rawColon, colonRel: colonRel, colonWidth: ic ? ic.width : null,
+             iconCount: r.icons.length };
+  });
+  const OFF_H = DESIGN.layoutOffsets.hours, OFF_M = DESIGN.layoutOffsets.minutes;
+  const colonW = auto.colonWidth == null ? 0 : auto.colonWidth;
+  const foldX = Math.round((auto.auto.x0 + auto.auto.x1 - (auto.glyph.w * 4 + colonW)) / 2);
+  const foldY = Math.round((auto.auto.y0 + auto.auto.y1 - auto.glyph.h) / 2);
+  const expPos = {
+    hourHigh: `{${foldX + OFF_H.dx},${foldY + OFF_H.dy}}`,
+    hourLow: `{${foldX + auto.glyph.w + OFF_H.dx},${foldY + OFF_H.dy}}`,
+    minuteHigh: `{${foldX + auto.glyph.w * 2 + colonW + OFF_M.dx},${foldY + OFF_M.dy}}`,
+    minuteLow: `{${foldX + auto.glyph.w * 3 + colonW + OFF_M.dx},${foldY + OFF_M.dy}}`
+  };
+  console.log(`      自动对齐时间：字形 ${auto.glyph.w}×${auto.glyph.h}，colon_icon=${JSON.stringify(auto.rawColon)}`
+    + ` → ${auto.colonWidth == null ? "图标没找到（按 0 算）" : auto.colonWidth + "px"}，折回原点 {${foldX},${foldY}}`
+    + `，加 hours(${OFF_H.dx},${OFF_H.dy}) / minutes(${OFF_M.dx},${OFF_M.dy})`);
+  check("separateAutoTime 折回四个位置键 + layoutOffsets = 独立算出的四个位置",
+    after.cfg.hourHighPos === expPos.hourHigh && after.cfg.hourLowPos === expPos.hourLow
+      && after.cfg.minuteHighPos === expPos.minuteHigh && after.cfg.minuteLowPos === expPos.minuteLow,
+    `实际 ${after.cfg.hourHighPos} / ${after.cfg.hourLowPos} / ${after.cfg.minuteHighPos} / ${after.cfg.minuteLowPos}`
+    + `  期望 ${expPos.hourHigh} / ${expPos.hourLow} / ${expPos.minuteHigh} / ${expPos.minuteLow}`);
+  check("四位数是等距的同一行（advance = 字形宽，冒号宽与 colon_icon 一致）",
+    (() => {
+      const p = (s) => { const m = /^\{(-?\d+),(-?\d+)\}$/.exec(s || ""); return m ? { x: +m[1], y: +m[2] } : null; };
+      const hh = p(after.cfg.hourHighPos), hl = p(after.cfg.hourLowPos), mh = p(after.cfg.minuteHighPos), ml = p(after.cfg.minuteLowPos);
+      if (!hh || !hl || !mh || !ml) return false;
+      // 减去各自分组的位移，回到折回时的坐标再比较
+      const derivedColon = (mh.x - OFF_M.dx) - (hl.x - OFF_H.dx) - auto.glyph.w;
+      return hl.x - hh.x === auto.glyph.w && ml.x - mh.x === auto.glyph.w
+        && hh.y === hl.y && hl.y === mh.y && mh.y === ml.y
+        && (auto.colonWidth == null || derivedColon === auto.colonWidth);
+    })(),
+    `advance=${auto.glyph.w}，反推冒号宽=${(() => { const p = (s) => { const m = /^\{(-?\d+),(-?\d+)\}$/.exec(s || ""); return m ? +m[1] : null; }; return (p(after.cfg.minuteHighPos) - OFF_M.dx) - (p(after.cfg.hourLowPos) - OFF_H.dx) - auto.glyph.w; })()}`
+    + `，colon_icon 宽=${auto.colonWidth}`);
+  check("折回时写入字体键、清空时间色键、切到 0 格式、写入 colon_icon",
+    !!after.cfg.hourHighFont && after.cfg.hourHighColor === "" && after.cfg.timeFormat === "0" && !!after.cfg.colon,
+    `font=${after.cfg.hourHighFont} color=${JSON.stringify(after.cfg.hourHighColor)} fmt=${after.cfg.timeFormat} colon=${after.cfg.colon}`);
+  check("与 phase 1 的独立实现算出的同一原点 {191,332} 一致",
+    after.cfg.hourHighPos === "{191,332}" && after.hourHigh.x === 191 && after.hourHigh.y === 332,
+    `${after.cfg.hourHighPos} / scene ${JSON.stringify(after.hourHigh)}`);
+
+  // metricChanges：中心比例 + layoutOffsets，独立算一遍圆心
+  const centre = (b) => b && { cx: b.x + b.w / 2, cy: b.y + b.h / 2 };
+  const bc = centre(after.battery), kc = centre(after.kcal);
+  const near = (a, b) => Math.abs(a - b) <= 0.51;
+  console.log(`      电量 bounds=${JSON.stringify(after.battery)} 圆心 ${JSON.stringify(bc)}；期望 (296,86.5)`);
+  console.log(`      卡路里 bounds=${JSON.stringify(after.kcal)} 圆心 ${JSON.stringify(kc)}；期望 (463,86.5)`);
+  check("电量按中心比例 (0.5,0.9) 放置 + layoutOffsets(-104,-634)",
+    !!after.battery && near(bc.cx, 0.5 * 800 - 104) && near(bc.cy, 0.9 * 800 - 634),
+    `圆心 ${bc.cx},${bc.cy}`);
+  check("卡路里按中心比例 (0.25,0.86) 放置 + layoutOffsets(+263,-602)",
+    !!after.kcal && near(kc.cx, 0.25 * 800 + 263) && near(kc.cy, 0.86 * 800 - 602),
+    `圆心 ${kc.cx},${kc.cy}`);
+  check("两个数值写入了 rect + font 键（非空）",
+    /^\{/.test(after.cfg.batteryRect || "") && !!after.cfg.batteryFont && /^\{/.test(after.cfg.kcalRect || "") && !!after.cfg.kcalFont,
+    `${after.cfg.batteryRect} [${after.cfg.batteryFont}] / ${after.cfg.kcalRect} [${after.cfg.kcalFont}]`);
+  check("rect 与画布上的几何一致（hcenter|vcenter 锚点）",
+    after.cfg.batteryRect === `{${after.battery.x},${after.battery.y},${after.battery.x + after.battery.w},${after.battery.y + after.battery.h},hcenter|vcenter}`
+      && after.cfg.kcalRect === `{${after.kcal.x},${after.kcal.y},${after.kcal.x + after.kcal.w},${after.kcal.y + after.kcal.h},hcenter|vcenter}`,
+    after.cfg.batteryRect);
+  check("author-space layoutOffsets 落到了元素上（小时=折回原点 + hours 偏移）",
+    after.hourHigh.x === foldX + OFF_H.dx && after.hourHigh.y === foldY + OFF_H.dy
+      && after.minuteHigh && after.minuteHigh.x > after.hourHigh.x,
+    `hour ${JSON.stringify(after.hourHigh)}（期望 ${foldX + OFF_H.dx},${foldY + OFF_H.dy}）`
+    + ` minute ${JSON.stringify(after.minuteHigh)}`);
+  check("每个元素只按命中的第一个分组移动一次（日期分隔符借用月份/日期矩形，不能移动两次）",
+    after.dateSepEdits.length === 1
+      && after.dateSepEdits[0].dx === DESIGN.layoutOffsets.dateMonth.dx
+      && after.dateSepEdits[0].dy === DESIGN.layoutOffsets.dateMonth.dy,
+    `dateSeparator 的几何编辑 ${JSON.stringify(after.dateSepEdits)}（只应有 1 条，dx=${DESIGN.layoutOffsets.dateMonth.dx} dy=${DESIGN.layoutOffsets.dateMonth.dy}）`);
+
+  const st = after.styles;
+  check("timeStyles 写入 scale/fontFamily/letterSpacing（hours/minutes 四个数字）",
+    ["timeDigit:hours.high", "timeDigit:hours.low", "timeDigit:minutes.high", "timeDigit:minutes.low"]
+      .every((id) => st[id] && st[id].scale === 2 && st[id].fontFamily === "Sarasa Mono SC" && Math.abs(st[id].letterSpacing + 0.15) < 1e-9),
+    JSON.stringify(st["timeDigit:hours.high"] || null));
+  check("metricStyles 写入 scale 1.3（电量/卡路里）",
+    st["metric:battery"] && st["metric:battery"].scale === 1.3 && st["metric:calories"] && st["metric:calories"].scale === 1.3,
+    `battery ${JSON.stringify(st["metric:battery"])} calories ${JSON.stringify(st["metric:calories"])}`);
+  check("dateStyles 写入 weekday/dateMonth/dateDay 的字体与字距",
+    ["weekday", "dateMonth", "dateDay"].every((id) => st[id] && st[id].fontFamily === "Sarasa Mono SC")
+      && Math.abs(st.dateMonth.letterSpacing + 0.15) < 1e-9,
+    JSON.stringify(st.weekday || null));
+  check("layerVisibility（seconds/complication=false）落成隐藏（seconds 是带前缀的 id，不能漏）",
+    after.visSeconds === false && after.visSecondsLow === false && after.visComp === false,
+    `seconds.high=${after.visSeconds} seconds.low=${after.visSecondsLow} complication=${after.visComp}；共 ${after.visibilityList.length} 项：${after.visibilityList.join(", ")}`);
+  check("artwork 作为预览底图（backdrop=artwork，图已加载 800×800）",
+    after.backdrop === "artwork" && after.artwork && after.artworkW === 800, `backdrop=${after.backdrop} ${after.artworkW}px`);
+  check("新增元素也在场景里（电量/卡路里）",
+    after.elIds.indexOf("metric:battery") >= 0 && after.elIds.indexOf("metric:calories") >= 0,
+    `元素数 ${after.elIds.length}`);
+  await shot("2c-imported.png");
+
+  /* ---- 2b. 绝对定位字形组：scale 放大后不能互相压 ---- */
+  const glyphs = await page.evaluate(() => {
+    const S = window.CorosFaceStudio.state;
+    const CW2 = window.CorosWatchface;
+    const sc = S.scene, ov = S.styleOverrides;
+    const groups = CW2.fixedGlyphGroups(sc.elements, ov);
+    const cellOf = (id) => {
+      const e = sc.element(id), s = (ov[id] || {}).scale || 1;
+      const sh = CW2.glyphGroupShift(e, groups, ov);
+      return { id, scale: s, left: e.bounds.x + sh.x, top: e.bounds.y + sh.y, w: e.bounds.w * s, h: e.bounds.h * s };
+    };
+    const cells = ["timeDigit:hours.high", "timeDigit:hours.low", "timeDigit:minutes.high", "timeDigit:minutes.low"].map(cellOf);
+    const c = document.createElement("canvas"); c.width = sc.width; c.height = sc.height;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    sc.draw(ctx, { time: S.time, values: S.values, styleOverrides: ov, visibility: S.visibility });
+    const inkSpan = (cell) => {
+      const x0 = Math.max(0, Math.floor(cell.left)), x1 = Math.min(sc.width, Math.ceil(cell.left + cell.w));
+      const y0 = Math.max(0, Math.floor(cell.top)), y1 = Math.min(sc.height, Math.ceil(cell.top + cell.h));
+      const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
+      const d = ctx.getImageData(x0, y0, w, h).data;
+      let min = Infinity, max = -1;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 120) { if (x < min) min = x; if (x > max) max = x; }
+      return max < 0 ? null : [x0 + min, x0 + max];
+    };
+    const pairs = [["hours", cells[0], cells[1]], ["minutes", cells[2], cells[3]]].map(([part, a, b]) => ({
+      part,
+      cellGap: +(b.left - (a.left + a.w)).toFixed(2),
+      inkGap: (() => { const ia = inkSpan(a), ib = inkSpan(b); return ia && ib ? ib[0] - ia[1] : null; })(),
+      center: (a.left + b.left + b.w) / 2,
+      unscaled: (sc.element(a.id).bounds.x + sc.element(b.id).bounds.x + sc.element(b.id).bounds.w) / 2
+    }));
+    return { cells: cells.map((x) => ({ id: x.id.replace("timeDigit:", ""), scale: x.scale, left: +x.left.toFixed(1), right: +(x.left + x.w).toFixed(1) })), pairs };
+  });
+  console.log("      字形格子：" + glyphs.cells.map((c2) => `${c2.id} ×${c2.scale} → ${c2.left}..${c2.right}`).join("  "));
+  console.log("      每对：" + glyphs.pairs.map((p) => `${p.part} 格子间距 ${p.cellGap}px 墨迹间距 ${p.inkGap}px 组心 ${p.center}（放大前 ${p.unscaled}）`).join("  |  "));
+  check("scale 放大后时/分两组的高低位格子不再互相压（每对首尾相接）",
+    glyphs.pairs.every((p) => p.cellGap >= -0.5), JSON.stringify(glyphs.pairs.map((p) => [p.part, p.cellGap])));
+  check("每对两个数字的墨迹之间有空白（放大后仍然读得出来）",
+    glyphs.pairs.every((p) => p.inkGap != null && p.inkGap >= 5), JSON.stringify(glyphs.pairs.map((p) => [p.part, p.inkGap])));
+  check("放大是围绕该组原本的中心（组心不动）",
+    glyphs.pairs.every((p) => Math.abs(p.center - p.unscaled) <= 0.5),
+    JSON.stringify(glyphs.pairs.map((p) => [p.part, p.center, p.unscaled])));
+  await faceShot("2c-imported-face.png");
+
+  /* ================= 3. 与 CorosLink preview.png 的像素对比 =============== */
+  console.log("\n=== 3. 与 CorosLink preview.png 的对比（phase 1 基线 IoU " + PHASE1_IOU + "） ===");
+  const cmp = await page.evaluate(pageCompare, { refDataUrl: REF_DATA_URL, size: 800, time: FREEZE });
+  if (cmp.error) {
+    check("对比渲染成功", false, cmp.error);
+  } else {
+    const sbsP = path.join(OUT, "import-sidebyside.png");
+    fs.writeFileSync(sbsP, Buffer.from(cmp.sbsPng.split(",")[1], "base64"));
+    fs.writeFileSync(path.join(OUT, "import-render.png"), Buffer.from(cmp.renderPng.split(",")[1], "base64"));
+    fs.writeFileSync(path.join(OUT, "import-reference.png"), Buffer.from(cmp.refPng.split(",")[1], "base64"));
+    console.log(`      掩码 IoU（phase 1 同口径）：${cmp.dark.iou.toFixed(4)}  `
+      + `都暗 ${cmp.dark.both}  只有 CorosLink 暗 ${cmp.dark.onlyCorosLink}  只有我们暗 ${cmp.dark.onlyRenderer}`);
+    console.log(`      亮墨 IoU：${cmp.bright.iou.toFixed(4)}  `
+      + `都亮 ${cmp.bright.both}  只有 CorosLink ${cmp.bright.onlyCorosLink}  只有我们 ${cmp.bright.onlyRenderer}`);
+    console.log(`      工程 artwork 底图：${cmp.artDrawn ? "已画（" + cmp.artworkSize + "）" : "没画"}`);
+    const s = cmp.scale;
+    const fmt = (r) => r ? `y ${(r.y0 / s).toFixed(0)}..${(r.y1 / s).toFixed(0)}  x ` + r.runs.map(([p, q]) => `${(p / s).toFixed(0)}..${(q / s).toFixed(0)}`).join(", ") : "(none)";
+    const nb = Math.max(cmp.bandsA.length, cmp.bandsB.length);
+    for (let i = 0; i < nb; i++) {
+      console.log(`      亮墨带 ${i} CorosLink: ${fmt(cmp.bandsA[i])}`);
+      console.log(`      亮墨带 ${i} 我们    : ${fmt(cmp.bandsB[i])}`);
+    }
+    console.log("      数值 pairs " + JSON.stringify(cmp.values));
+    check("导入后的设计渲染与 CorosLink preview.png 同量级（掩码 IoU ≥ 0.88，phase 1 基线 " + PHASE1_IOU + "）",
+      cmp.dark.iou >= 0.88, `IoU ${cmp.dark.iou.toFixed(4)}（与 phase 1 差 ${(cmp.dark.iou - PHASE1_IOU).toFixed(4)}）`);
+    check("artwork 底图真的画进了对比渲染", cmp.artDrawn, cmp.artworkSize || "(没画)");
+    console.log(`      并排图：${sbsP}`);
+  }
+
+  /* ================= 4. 导出往返 + 外部校验 =============================== */
+  console.log("\n=== 4. 导出往返 + unzip / CorosLink 校验 ===");
+  const tStart = Date.now();
+  await page.click("#btnExport");
+  await page.waitForFunction(() => !!window.CorosFaceStudio.state.exportCtx, { timeout: 180000 });
+  await page.evaluate(() => document.getElementById("exRun").click());
+  await page.waitForFunction(() => {
+    const c = window.CorosFaceStudio.state.exportCtx;
+    return c && c.verify && !c.busy;
+  }, { timeout: 300000 });
+  const verify = await page.evaluate(() => {
+    const c = window.CorosFaceStudio.state.exportCtx;
+    return {
+      ok: c.verify.ok, file: c.result.fileName, size: c.result.bytes.length,
+      dropped: c.projectionDropped || [],
+      patched: c.input.plan.patched.length,
+      hidden: c.input.plan.patched.map((t) => t.dir + ":" + t.stats.hidden + "[" + t.stats.hiddenKeys.join(",") + "]"),
+      unexportable: c.input.plan.unexportable.map((u) => typeof u === "string" ? u : (u.elementId + "|" + u.feature + "|" + (u.why || ""))),
+      trees: c.verify.trees.map((t) => ({
+        dir: t.dir, iou: t.iou, pass: t.pass, both: t.both, onlyBefore: t.onlyBefore, onlyAfter: t.onlyAfter,
+        worst: t.worstElementDelta,
+        worstEl: t.worstElement ? (t.worstElement.id + " d=" + JSON.stringify(t.worstElement.delta)) : null,
+        missingAfter: t.missingAfter,
+        // 只在导出侧出现 / 只在预览侧出现的元素（按墨迹外框判定）
+        onlyInExport: t.elements.filter((e) => !e.before && e.after).map((e) => e.id),
+        onlyInPreview: t.elements.filter((e) => e.before && !e.after).map((e) => e.id),
+        // 只列出前后墨迹不一致的元素（导出校验的逐元素读数）
+        changed: t.elements.filter((e) => JSON.stringify(e.before) !== JSON.stringify(e.after))
+          .map((e) => e.id + " " + (e.before ? e.before.count : "-") + "→" + (e.after ? e.after.count : "-")),
+        els: t.elements.map((e) => e.id)
+      }))
+    };
+  });
+  console.log("      逐树 IoU：" + verify.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join("  "));
+  verify.trees.forEach((t) => {
+    console.log(`      ${t.dir}: IoU=${t.iou.toFixed(4)} 都亮=${t.both} 仅预览有=${t.onlyBefore} 仅导出有=${t.onlyAfter}`
+      + ` 最大元素偏差=${(t.worst || 0).toFixed(2)}px → ${t.worstEl}`);
+    console.log(`        墨迹不一致的元素：${t.changed.length ? t.changed.join("；") : "（无，逐个元素完全一致）"}`);
+  });
+  console.log("      隐藏写进 config 的键：" + verify.hidden.join("  "));
+  console.log("      导出对话框的「无法导出」：" + verify.unexportable.join("、"));
+  // 导入隐藏了 CorosLink 的 seconds / complication 两层：几何与所有其他元素都必须逐像素
+  // 导出不会丢掉预览里的任何元素；像素上残留的差异只应是烘焙字形的抗锯齿边缘
+  // （预览是像素自身、导出是重新栅格化的 PNG 边缘），量级必须可以忽略。
+  const inkRatio = (t, n) => n / Math.max(1, t.both + (n === t.onlyBefore ? t.onlyBefore : 0));
+  check("导出没有丢掉预览里的任何元素（每棵树 onlyInPreview 为空）",
+    verify.trees.length === 4 && verify.trees.every((t) => t.onlyInPreview.length === 0),
+    verify.trees.map((t) => `${t.dir}:onlyInPreview=${t.onlyInPreview.length}`).join("  "));
+  check("预览有、导出缺的像素可以忽略（每棵树 ≤ 墨迹的 1%）",
+    verify.trees.every((t) => t.onlyBefore / (t.both + t.onlyBefore) <= 0.01),
+    verify.trees.map((t) => `${t.dir}:${t.onlyBefore}px=${(100 * t.onlyBefore / (t.both + t.onlyBefore)).toFixed(2)}%`).join("  "));
+  check("只在导出侧出现的元素都是被隐藏的控件槽（complication:*）",
+    verify.trees.every((t) => t.onlyInExport.every((id) => /complication/i.test(id))),
+    verify.trees.map((t) => `${t.dir}:${t.onlyInExport.join(",") || "（无）"}`).join(" | "));
+  check("多出来的墨迹始终是少数（每棵树 onlyAfter < both）",
+    verify.trees.every((t) => t.onlyAfter > 0 && t.onlyAfter < t.both),
+    verify.trees.map((t) => `${t.dir}:onlyAfter=${t.onlyAfter}/${t.both}`).join("  "));
+  check("导出对话框把控件槽这条限制写进了「无法导出」（隐藏清不掉共用原点键 rect_control1_pos）",
+    verify.unexportable.some((u) => /complication/.test(u) && /rect_control1_pos/.test(u)),
+    verify.unexportable.filter((u) => /控件槽/.test(u)).join(" | ") || "(没写)");
+  check("逐树 IoU 只因控件槽而低于 0.97（≥0.83，四棵树都还在同一量级）",
+    verify.trees.every((t) => t.iou >= 0.83), verify.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join("  "));
+  const t800 = verify.trees.find((t) => t.dir === "watchface_800x800");
+  check("800 树的校验表里含导入的 电量 / 卡路里",
+    !!t800 && t800.els.indexOf("metric:battery") >= 0 && t800.els.indexOf("metric:calories") >= 0,
+    t800 ? `${t800.els.length} 个元素` : "(没有 800 树)");
+  check("四棵树都被处理到（240/260/280/800 都在校验表里，且没有整类元素缺失）",
+    verify.trees.length === 4 && verify.trees.every((t) => t.missingAfter.length === 0),
+    verify.trees.map((t) => `${t.dir}:${t.els.length}元素/缺${t.missingAfter.length}`).join(", "));
+  await shot("2c-import-export-verify.png");
+  await page.evaluate(() => document.getElementById("exportModal").classList.remove("on"));
+
+  let artefact = null;
+  for (let i = 0; i < 80; i++) {
+    const hit = fs.readdirSync(OUT).filter((f) => f.endsWith(".zip"));
+    if (hit.length) {
+      const p = path.join(OUT, hit[0]);
+      if (fs.statSync(p).mtimeMs >= tStart) { artefact = p; break; }
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  check("导出包落盘", !!artefact, artefact || "(未找到)");
+  if (artefact) {
+    const named = path.join(OUT, "import-" + path.basename(artefact));
+    fs.renameSync(artefact, named);
+    artefact = named;
+    const t = (() => { try { return unzip(["-t", artefact]); } catch (e) { return String(e.stdout || e.message); } })();
+    check("unzip -t 无错误", /No errors detected/.test(t), t.trim().split("\n").pop().trim());
+    const cfgLine = (entry, key) => {
+      const text = execFileSync("/usr/bin/unzip", ["-p", artefact, entry], { maxBuffer: 32 * 1024 * 1024 }).toString("binary");
+      const m = new RegExp("\\[" + key + "\\][ \\t]*=[ \\t]*([^\\r\\n]*)").exec(text);
+      return m ? m[1].trim() : null;
+    };
+    const b800 = cfgLine("watchface_800x800/config.txt", "battery_level_rect");
+    const k800 = cfgLine("watchface_800x800/config.txt", "kcal_rect");
+    const h800 = cfgLine("watchface_800x800/config.txt", "time_hour_high_pos");
+    const b240 = cfgLine("watchface_240x240/config.txt", "battery_level_rect");
+    const s800 = cfgLine("watchface_800x800/config.txt", "time_second_high_pos");
+    console.log(`      800: battery_level_rect=${b800}  kcal_rect=${k800}  time_hour_high_pos=${h800}`);
+    console.log(`      240: battery_level_rect=${b240}   800 的秒十位（隐藏后）=${JSON.stringify(s800)}`);
+    check("导出的 800 配置里带上导入的数值与折回的时间键",
+      /^\{/.test(b800 || "") && /^\{/.test(k800 || "") && h800 === expPos.hourHigh,
+      `${b800} / ${k800} / ${h800} vs ${expPos.hourHigh}`);
+    check("被隐藏的秒（layerVisibility.seconds=false）在导出里被清空",
+      s800 === "", JSON.stringify(s800));
+    check("其他分辨率拿到按比例换算的自身版本（240 非空且与 800 不同）",
+      /^\{/.test(b240 || "") && b240 !== b800, String(b240));
+
+    console.log("\n      CorosLink 归档检查：");
+    let clOut = "";
+    try {
+      clOut = String(execFileSync(process.execPath, ["--import", "./cl-hooks.mjs", "coroslink-check.mjs", artefact, LOWER],
+        { cwd: __dirname, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }));
+    } catch (e) { clOut = String(e.stdout || "") + String(e.stderr || e.message); }
+    const shown = clOut.split("\n").filter((l) => !/MODULE_TYPELESS|Reparsing|To eliminate|trace-warnings/.test(l));
+    console.log(shown.map((l) => "      " + l).join("\n"));
+    check("导入后的导出包仍被 CorosLink 接受",
+      (shown.join("\n").match(/CorosLink 接受：是/g) || []).length === 2,
+      `${(shown.join("\n").match(/接受：是/g) || []).length}/2`);
+    fs.writeFileSync(path.join(OUT, "import-coroslink.txt"), shown.join("\n"));
+  }
+
+  /* ================= 5. ⌘Z 精确还原 ====================================== */
+  console.log("\n=== 5. ⌘Z 一次撤销，精确回到导入前 ===");
+  check("导入以一次撤销完成（撤销栈只加了 1 层，一次 ⌘Z 即可整体还原）",
+    after.undoLen === before.undoLen + 1,
+    `${before.undoLen} → ${after.undoLen}`);
+  await page.keyboard.down("Meta");
+  await page.keyboard.press("z");
+  await page.keyboard.up("Meta");
+  await new Promise((r) => setTimeout(r, 1800));
+
+  const undone = await page.evaluate(() => {
+    const S = window.CorosFaceStudio.state;
+    return {
+      tree: S.tree, edits: S.edits.length, added: JSON.stringify(S.added), undoLen: S.undo.length,
+      artwork: S.artwork, configByTree: JSON.parse(JSON.stringify(S.configByTree)),
+      elIds: S.scene.elements.map((e) => e.id),
+      values: JSON.stringify(S.values),
+      scales: S.styleOverrides["timeDigit:hours.high"] ? S.styleOverrides["timeDigit:hours.high"].scale : null,
+      vis: Object.keys(S.visibility).length
+    };
+  });
+  console.log("      撤销后 configByTree 长度：" + cfgLen(undone.configByTree));
+  const treeNames = Object.keys(before.configByTree);
+  const sameTrees = treeNames.every((k) => undone.configByTree[k] === before.configByTree[k])
+    && Object.keys(undone.configByTree).length === treeNames.length;
+  check("每棵树的 configText 逐字节回到导入前", sameTrees,
+    sameTrees ? treeNames.join(", ") + " 全等" : "有差异：" + treeNames.filter((k) => undone.configByTree[k] !== before.configByTree[k]).join(", "));
+  check("编辑记录 / 你添加的清单 / 撤销栈回到导入前",
+    undone.edits === before.edits && undone.added === before.added && undone.undoLen === before.undoLen,
+    `edits ${before.edits}→${undone.edits}  added ${before.added}→${undone.added}  undo ${before.undoLen}→${undone.undoLen}`);
+  check("场景元素 id 列表逐个回到导入前",
+    JSON.stringify(undone.elIds) === JSON.stringify(before.elIds),
+    `${before.elIds.length} 个：${undone.elIds.join(", ")}`);
+  check("树、时钟状态、artwork、样式覆盖也回到导入前",
+    undone.tree === before.tree && undone.artwork === before.artwork && undone.values === before.values
+      && undone.scales == null,
+    `tree ${before.tree}→${undone.tree}  artwork ${before.artwork}→${undone.artwork}  hours scale→${undone.scales}`);
+  await shot("2c-import-undone.png");
+
+  const redo = await page.evaluate(() => {
+    const S = window.CorosFaceStudio;
+    S.redo();
+    return true;
+  });
+  await new Promise((r) => setTimeout(r, 1500));
+  const redone = await page.evaluate(() => {
+    const S = window.CorosFaceStudio.state;
+    return { tree: S.tree, edits: S.edits.length, battery: !!S.scene.element("metric:battery"), cfg: S.configByTree["watchface_800x800"] };
+  });
+  check("⇧⌘Z 重做后导入结果原样回来",
+    redo && redone.battery && redone.edits === after.edits && redone.cfg === after.configByTree["watchface_800x800"],
+    `tree ${redone.tree} edits ${redone.edits} battery ${redone.battery}`);
+
+  /* ================= 6. 工程包 ZIP：一次拖入 ============================== */
+  console.log("\n=== 6. CorosLink 工程包 ZIP（coroslink-project.json + starter.dat + preview.png） ===");
+  // 6a) 不是表盘包的 zip → 必须说清楚包里有什么
+  const dummyDir = path.join(OUT, "_dummy");
+  fs.mkdirSync(dummyDir, { recursive: true });
+  fs.writeFileSync(path.join(dummyDir, "readme.txt"), "not a watchface\n");
+  const dummyZip = path.join(OUT, "_not-a-face.zip");
+  try { fs.unlinkSync(dummyZip); } catch (e) { /* 没有就算了 */ }
+  execFileSync("/usr/bin/zip", ["-q", dummyZip, "readme.txt"], { cwd: dummyDir });
+  fs.rmSync(dummyDir, { recursive: true, force: true });
+
+  await page.goto(fileUrl(path.join(ROOT, "coros-face-studio.html")), { waitUntil: "load" });
+  await page.evaluate(() => document.getElementById("exportModal").classList.remove("on"));
+  await (await page.$("#fileInput")).uploadFile(dummyZip);
+  await new Promise((r) => setTimeout(r, 1600));
+  const badToast = await page.evaluate(() => document.getElementById("toast").textContent);
+  check("不是表盘包的 zip 给出能看懂的说明（并列出包里有什么）",
+    /既没有 watchface_\*x\* 目录/.test(badToast) && /coroslink-project\.json/.test(badToast) && /readme\.txt/.test(badToast),
+    badToast);
+
+  // 6b) 真正的入口：一个 zip 里同时有工程 json 和内嵌表盘包
+  await (await page.$("#fileInput")).uploadFile(BUNDLE);
+  await page.waitForFunction(() => !!window.CorosFaceStudio.state.importCtx, { timeout: 180000 });
+  await new Promise((r) => setTimeout(r, 500));
+  const bundle = await page.evaluate(() => {
+    const S = window.CorosFaceStudio.state;
+    return { zip: S.zipName, name: S.info && S.info.m_name, template: String((S.info && S.info.o_template_id) || ""),
+      dialogOn: document.getElementById("importModal").classList.contains("on"),
+      toast: document.getElementById("toast").textContent,
+      applied: S.importCtx.plan.applied.length, ignored: S.importCtx.plan.ignored.length };
+  });
+  check("工程包里的表盘被自动打开（starter.dat → LOWER DOWN，模板 260515）",
+    /starter\.dat$/i.test(bundle.zip || "") && /LOWER/.test(bundle.name || "") && bundle.template === "260515",
+    JSON.stringify({ zip: bundle.zip, name: bundle.name, template: bundle.template }));
+  check("提示写明这是 CorosLink 工程包，并直接进入导入弹窗",
+    /工程包/.test(bundle.toast) && bundle.dialogOn, bundle.toast);
+  check("工程包路径的导入计划与多选路径一致（9 项写入 / 17 项忽略）",
+    bundle.applied === 9 && bundle.ignored === 17, `${bundle.applied}/${bundle.ignored}`);
+  await shot("2c-bundle-dialog.png");
+
+  await page.evaluate((t) => { const S = window.CorosFaceStudio.state; S.live = false; S.time = Object.assign({}, t); window.CorosFaceStudio.render(); }, FREEZE);
+  await page.evaluate(() => document.getElementById("imRun").click());
+  await page.waitForFunction(() => !document.getElementById("loader").classList.contains("on"), { timeout: 300000 });
+  await new Promise((r) => setTimeout(r, 1200));
+  const bAfter = await page.evaluate(() => {
+    const S = window.CorosFaceStudio.state;
+    const hh = S.scene.element("timeDigit:hours.high");
+    return { tree: S.tree, battery: !!S.scene.element("metric:battery"), kcal: !!S.scene.element("metric:calories"),
+      hourX: hh && hh.bounds.x, secondsHidden: S.visibility["timeDigit:seconds.high"] === false,
+      backdrop: S.backdrop, art: S.artworkImage ? S.artworkImage.naturalWidth : 0,
+      cfg: S.scene.config.get("time_hour_high_pos") };
+  });
+  check("工程包导入后的状态与多选路径一致（800 树 / 电量+卡路里 / 隐藏秒 / artwork）",
+    bAfter.tree === "watchface_800x800" && bAfter.battery && bAfter.kcal && bAfter.secondsHidden
+      && bAfter.backdrop === "artwork" && bAfter.art === 800, JSON.stringify(bAfter));
+  check("工程包路径的时间也折回到 {191,332}", bAfter.cfg === "{191,332}" && bAfter.hourX === 191,
+    `${bAfter.cfg} / x=${bAfter.hourX}`);
+  await faceShot("2c-bundle-imported-face.png");
+
+  check("整个过程无未捕获的页面错误", pageErrors.length === 0, pageErrors.join(" | ") || "0 errors");
+} finally {
+  await browser.close();
+}
+
+const failed = results.filter((r) => !r.ok);
+console.log(`\n===== ${results.length - failed.length}/${results.length} 项通过 · 用时 ${wd.elapsed().toFixed(1)}s =====`);
+if (failed.length) {
+  console.log("失败项：");
+  failed.forEach((f) => console.log("  - " + f.name + "   " + (f.detail || "")));
+}
+wd.done(failed.length ? 1 : 0);
+fs.writeFileSync(path.join(OUT, "import-results.txt"),
+  results.map((r) => `${r.ok ? "PASS" : "FAIL"}\t${r.name}\t${r.detail || ""}`).join("\n") + "\n");

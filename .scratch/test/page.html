@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>COROS watch-face renderer harness</title>
+<style>
+  body { margin: 0; background: #222; color: #eee; font: 12px monospace; }
+  canvas { image-rendering: pixelated; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<script src="../../coros-watchface-renderer.js"></script>
+<script>
+/* ---------------------------------------------------------------------------
+ * Test harness glue.  Exposes window.Harness for puppeteer to drive.
+ * Everything heavy (ZIP parse, render, pixel analysis, PNG encoding) happens
+ * here in the page so the Node side stays dependency-free apart from
+ * puppeteer-core.
+ * ------------------------------------------------------------------------- */
+
+function loadBinary(url) {
+  return new Promise(function (resolve, reject) {
+    fetch(url)
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.arrayBuffer();
+      })
+      .then(resolve)
+      .catch(function () {
+        // file:// fetches can be blocked; fall back to XHR.
+        var xhr = new XMLHttpRequest();
+        xhr.open("GET", url, true);
+        xhr.responseType = "arraybuffer";
+        xhr.onload = function () {
+          if (xhr.response) resolve(xhr.response);
+          else reject(new Error("XHR produced no data for " + url));
+        };
+        xhr.onerror = function () { reject(new Error("Could not load " + url)); };
+        xhr.send();
+      });
+  });
+}
+
+function loadImageEl(url) {
+  return new Promise(function (resolve, reject) {
+    var img = new Image();
+    img.onload = function () { resolve(img); };
+    img.onerror = function () { reject(new Error("Could not decode " + url)); };
+    img.src = url;
+  });
+}
+
+/** Renders a scene into an offscreen canvas of the requested pixel size. */
+function renderScene(scene, size, opts) {
+  var canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  var ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  var s = size / scene.width;
+  ctx.save();
+  ctx.scale(s, s);
+  scene.draw(ctx, opts || {});
+  ctx.restore();
+  return canvas;
+}
+
+/** Alpha mask of a canvas (art present / absent), as a Uint8Array 0|1. */
+function alphaMask(ctx, w, h, threshold) {
+  var data = ctx.getImageData(0, 0, w, h).data;
+  var mask = new Uint8Array(w * h);
+  for (var i = 0, p = 0; i < mask.length; i++, p += 4) {
+    mask[i] = data[p + 3] > threshold ? 1 : 0;
+  }
+  return mask;
+}
+
+function darkMask(ctx, w, h) {
+  var data = ctx.getImageData(0, 0, w, h).data;
+  var mask = new Uint8Array(w * h);
+  for (var i = 0, p = 0; i < mask.length; i++, p += 4) {
+    var lum = (data[p] + data[p + 1] + data[p + 2]) / 3;
+    mask[i] = data[p + 3] > 50 && lum < 200 ? 1 : 0;
+  }
+  return mask;
+}
+
+/**
+ * Splits a mask into horizontal bands (rows separated by >= 4 empty rows) and
+ * each band into column runs (separated by >= 3 empty columns).  Returns
+ * comparable descriptors for the oracle and for our render.
+ */
+function regions(mask, w, h) {
+  var rowUsed = new Uint8Array(h);
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      if (mask[y * w + x]) { rowUsed[y] = 1; break; }
+    }
+  }
+  var bands = [];
+  var y0 = -1;
+  for (var yy = 0; yy <= h; yy++) {
+    var used = yy < h && rowUsed[yy];
+    if (used && y0 < 0) y0 = yy;
+    else if (!used && y0 >= 0) {
+      if (yy - y0 > 1 || bands.length === 0 || yy - y0 >= 1) {
+        bands.push([y0, yy - 1]);
+      }
+      y0 = -1;
+    }
+  }
+  // Merge bands separated by fewer than 4 empty rows.
+  var merged = [];
+  for (var i = 0; i < bands.length; i++) {
+    var last = merged[merged.length - 1];
+    if (last && bands[i][0] - last[1] <= 4) last[1] = bands[i][1];
+    else merged.push(bands[i].slice());
+  }
+  return merged.map(function (band) {
+    var cols = new Uint8Array(w);
+    for (var y2 = band[0]; y2 <= band[1]; y2++) {
+      for (var x2 = 0; x2 < w; x2++) {
+        if (mask[y2 * w + x2]) cols[x2] = 1;
+      }
+    }
+    var runs = [];
+    var x0 = -1;
+    for (var xx = 0; xx <= w; xx++) {
+      var u = xx < w && cols[xx];
+      if (u && x0 < 0) x0 = xx;
+      else if (!u && x0 >= 0) { runs.push([x0, xx - 1]); x0 = -1; }
+    }
+    var mergedRuns = [];
+    for (var j = 0; j < runs.length; j++) {
+      var prev = mergedRuns[mergedRuns.length - 1];
+      if (prev && runs[j][0] - prev[1] <= 3) prev[1] = runs[j][1];
+      else mergedRuns.push(runs[j].slice());
+    }
+    return { y0: band[0], y1: band[1], runs: mergedRuns };
+  });
+}
+
+function fmt(n, digits) {
+  return Number(n).toFixed(digits == null ? 1 : digits);
+}
+
+/** Percentile-scaled statistics for a diff heat map. */
+function diffStats(a, b) {
+  var onlyA = 0, onlyB = 0, both = 0;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] && b[i]) both++;
+    else if (a[i]) onlyA++;
+    else if (b[i]) onlyB++;
+  }
+  var union = both + onlyA + onlyB;
+  return { both: both, onlyOracle: onlyA, onlyRender: onlyB, iou: union ? both / union : 1 };
+}
+
+/** Writes a PNG data URL for a canvas. */
+function toDataUrl(canvas) { return canvas.toDataURL("image/png"); }
+
+function composite(oracleCanvas, renderCanvas, scale, mode) {
+  var w = Math.round(oracleCanvas.width * scale);
+  var h = Math.round(oracleCanvas.height * scale);
+  var out = document.createElement("canvas");
+  out.width = w;
+  out.height = h;
+  var ctx = out.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, w, h);
+  ctx.imageSmoothingEnabled = true;
+  if (mode === "oracle") ctx.drawImage(oracleCanvas, 0, 0, w, h);
+  else if (mode === "render") ctx.drawImage(renderCanvas, 0, 0, w, h);
+  else if (mode === "overlay") {
+    var a = document.createElement("canvas");
+    a.width = w; a.height = h;
+    var actx = a.getContext("2d");
+    actx.drawImage(oracleCanvas, 0, 0, w, h);
+    actx.globalCompositeOperation = "source-in";
+    actx.fillStyle = "#d02020";
+    actx.fillRect(0, 0, w, h);
+    var b = document.createElement("canvas");
+    b.width = w; b.height = h;
+    var bctx = b.getContext("2d");
+    bctx.drawImage(renderCanvas, 0, 0, w, h);
+    bctx.globalCompositeOperation = "source-in";
+    bctx.fillStyle = "#2040c0";
+    bctx.fillRect(0, 0, w, h);
+    ctx.drawImage(a, 0, 0);
+    ctx.globalAlpha = 0.75;
+    ctx.drawImage(b, 0, 0);
+  }
+  return out;
+}
+
+function sideBySide(canvases, scale) {
+  var w = Math.round(canvases[0].width * scale);
+  var h = Math.round(canvases[0].height * scale);
+  var out = document.createElement("canvas");
+  out.width = w * canvases.length;
+  out.height = h;
+  var ctx = out.getContext("2d");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, out.width, out.height);
+  canvases.forEach(function (c, i) {
+    ctx.drawImage(c, i * w, 0, w, h);
+  });
+  ctx.strokeStyle = "#00ff00";
+  ctx.lineWidth = 2;
+  for (var i = 1; i < canvases.length; i++) {
+    ctx.beginPath();
+    ctx.moveTo(i * w, 0);
+    ctx.lineTo(i * w, h);
+    ctx.stroke();
+  }
+  return out;
+}
+
+/** Masks that are "art present" — alpha for the oracle, alpha for our render. */
+function artMask(ctx, w, h) {
+  return alphaMask(ctx, w, h, 100);
+}
+
+function maskToCanvas(mask, w, h, color) {
+  var canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  var c = canvas.getContext("2d");
+  var img = c.createImageData(w, h);
+  for (var i = 0; i < mask.length; i++) {
+    var o = i * 4;
+    img.data[o] = color[0];
+    img.data[o + 1] = color[1];
+    img.data[o + 2] = color[2];
+    img.data[o + 3] = mask[i] ? 255 : 0;
+  }
+  c.putImageData(img, 0, 0);
+  return canvas;
+}
+
+window.Harness = {
+  loadBinary: loadBinary,
+  loadImageEl: loadImageEl,
+  renderScene: renderScene,
+  artMask: artMask,
+  darkMask: darkMask,
+  regions: regions,
+  diffStats: diffStats,
+  composite: composite,
+  sideBySide: sideBySide,
+  maskToCanvas: maskToCanvas,
+  toDataUrl: toDataUrl,
+  fmt: fmt
+};
+</script>
+</body>
+</html>

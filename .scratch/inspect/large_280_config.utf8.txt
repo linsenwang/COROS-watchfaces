@@ -1,0 +1,446 @@
+//表盘背景：
+[background_icon_pos] = {0,0}
+[background_icon] = background.png
+//表盘背景图片的底色
+[bg_color] = 0x000000
+//表盘id按顺序递增1；从1开始
+[watchface_id] = 54
+//表盘主题色开关 = 1/0,如果当前表盘不适用主题色，则将此字段设为1,否则设为0或不写
+[watchface_theme_color_off] = 
+//表盘指针图层开关 = 1/0,如果需要将指针的图层放在背景图片图层之后，则将此字段设为1,否则设为0或不写
+[watchface_point_layer] =
+//数字时间显示格式 0:TIME_NORMAL_FORMAT,1:TIME_AUTOALIGN_FORMAT
+[watchface_time_format] = 1
+//表盘缩略图：
+[watchface_thmb_icon] = thmb.png
+
+//表盘状态
+[bluetooth_icon_pos] = 
+[bluetooth_off_icon] =
+
+[no_disturb_icon_pos] =
+[no_disturb_on_icon] = 
+
+[weather_icon_pos]=
+[weather_icon_dir]=
+
+[battery_icon_pos] =
+[battery_icon_dir]=
+
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+[battery_level_rect]=
+[battery_level_font]=
+[battery_level_font_color] =
+
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+[temperature_rect]= 
+[temperature_font]= 
+[temperature_font_color] = 
+
+[step_rect] = 
+[step_font] =
+[step_font_color] = 
+
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+[elevation_rect] = 
+[elevation_font] = 
+[elevation_font_color] = 
+
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+[kcal_rect] =
+[kcal_font] =
+[kcal_font_color] = 
+
+//格式progress_arc = {弧形原点x,弧形原点y,x轴半径,y轴半径,起始弧度值,终止弧度值,弧形宽度,是否是画弧的背景标志（0：不是，1：是）}
+[kcal_progress_arc] = 
+[kcal_progress_arc_color] = 
+
+//格式progress_rect = {x0,y0,x1,y1,left/right/top/bottom}
+[kcal_progress_rect] = 
+[kcal_progress_color] = 
+
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+[exercise_hour_rect] =
+[exercise_minute_rect] = 
+[exercise_font] =
+[exercise_font_color] = 
+
+//格式progress_arc = {弧形原点x,弧形原点y,x轴半径,y轴半径,起始弧度值,终止弧度值,弧形宽度,是否是画弧的背景标志（0：不是，1：是）}
+[exercise_progress_arc] =
+[exercise_progress_arc_color] =
+
+//格式progress_rect =
+[exercise_progress_rect] = 
+[exercise_progress_color] = 
+
+//表盘弧度切割图片贴在画弧的上一图层，可以尽量将图片的透明色部分去掉，然后修改pos坐标，以减少图片的大小
+[arc_cut_icon_pos] = 
+[arc_cut_icon] =
+
+//表盘固定控件冒号图标
+[colon_icon] =
+//表盘固定控件负号图标
+[negative_sign_icon] =
+
+//如果表盘需要显示12小时制下的am、pm图片则需要配置这些资源
+[am_pm_icon_pos] =
+[am_icon] = icon\am.png
+[pm_icon] = icon\pm.png
+
+//心率值
+[heartreate_level_rect] = 
+[heartreate_level_font] =
+[heartreate_level_font_color] =
+
+//表盘控件坐标
+//注意：目前控件只支持状态栏控件项、步数控件项、楼层控件项、卡路里控件项、锻炼时间控件项、
+//      日出时间控件项、日落时间控件项、实时海拔时间控件项、心率控件项、日期控件项
+
+[rect_control1_pos] ={97,247}
+//表盘控件元素
+[control_bluetooth_icon_pos] ={1,0}
+[control_bluetooth_off_icon] = icon\nobt.png
+
+[control_no_disturb_icon_pos] ={17,0}
+[control_no_disturb_on_icon] = icon\noxx.png
+
+[control_battery_icon_pos] ={33,0}
+[control_battery_icon_dir]=battery
+
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+[control_battery_level_rect]={49,0,85,20,hcenter|vcenter}
+[control_battery_level_font]=13x19
+[control_battery_level_font_color] = 
+
+[control_temperature_icon_pos] = 
+[control_temperature_icon] = 
+
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+[control_temperature_rect]= 
+[control_temperature_font]= 
+[control_temperature_font_color] = 
+
+[control_step_icon_pos] = {3,0}
+[control_step_icon] = icon\step.png
+
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+[control_step_rect] ={23,0,83,20,hcenter|vcenter}
+[control_step_font] =13x19
+[control_step_font_color] =
+
+[control_kcal_icon_pos] = {3,0}
+[control_kcal_icon] = icon\kcal.png
+
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+[control_kcal_rect] ={23,0,83,20,hcenter|vcenter}
+[control_kcal_font] =13x19
+[control_kcal_font_color] = 
+
+[control_exercise_icon_pos] ={6,0}
+[control_exercise_icon] = icon\exercise.png
+
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+[control_exercise_hour_rect] ={26,0,50,20,hcenter|vcenter}
+[control_exercise_minute_rect] ={56,0,80,20,hcenter|vcenter}
+[control_exercise_font] =13x19
+[control_exercise_font_color] = 
+
+[control_barometer_icon_pos] = 
+[control_barometer_down_icon] = 
+[control_barometer_flat_icon] = 
+[control_barometer_up_icon] = 
+
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+[control_barometer_integer_rect] = 
+[control_barometer_decimal_rect] = 
+[control_barometer_font] = 
+[control_barometer_font_color] = 
+
+[control_hr_icon_pos] = {15,0}
+[control_hr_icon] = icon\hr.png
+
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+[control_hr_rect] ={35,0,71,20,hcenter|vcenter}
+[control_hr_font] =13x19
+[control_hr_font_color] = 
+
+[control_floor_icon_pos] ={15,0}
+[control_floor_icon] = icon\floor.png
+
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+[control_floor_rect] ={35,0,71,20,hcenter|vcenter}
+[control_floor_font] =13x19
+[control_floor_font_color] =
+
+[control_elevation_icon_pos] ={0,0}
+[control_elevation_icon] = icon\elevation.png
+
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+[control_elevation_rect] = {23,0,83,20,hcenter|vcenter}
+[control_elevation_font] =13x19
+[control_elevation_font_color] = 
+
+[control_sunrise_icon_pos] ={6,0}
+[control_sunrise_icon] = icon\sunrise.png 
+
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+[control_sunrise_hour_rect] ={26,0,50,20,hcenter|vcenter}
+[control_sunrise_minute_rect] ={56,0,80,20,hcenter|vcenter}
+[control_sunrise_font] =13x19
+[control_sunrise_font_color] = 
+
+[control_sunset_icon_pos] ={6,0}
+[control_sunset_icon] = icon\sunset.png 
+
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+[control_sunset_hour_rect] ={26,0,50,20,hcenter|vcenter}
+[control_sunset_minute_rect] ={56,0,80,20,hcenter|vcenter}
+[control_sunset_font] =13x19
+[control_sunset_font_color] = 
+
+[control_colon_icon] = icon\colon.png
+[control_point_icon] =
+[control_negative_sign_icon] = icon\negative.png
+
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+[control_english_date_month_rect] = 
+[control_english_date_month_font] = 
+[control_english_date_month_font_color] = 
+
+[control_english_date_day_rect] =
+[control_english_date_day_font] =
+[control_english_date_day_font_color] = 
+
+[control_english_date_week_rect] =
+[control_english_date_week_font] =
+[control_english_date_week_font_color] =
+
+[control_chinese_date_month_rect] =
+[control_chinese_date_month_font] = 
+[control_chinese_date_month_font_color] = 
+[control_chinese_month_icon] = 
+
+[control_chinese_date_day_rect] =
+[control_chinese_date_day_font] = 
+[control_chinese_date_day_font_color] = 
+
+[control_chinese_date_week_rect] =
+[control_chinese_date_week_font] =
+[control_chinese_date_week_font_color] = 
+
+[control_germany_date_month_rect] = 
+[control_germany_date_month_font] = 
+[control_germany_date_month_font_color] = 
+
+[control_germany_date_day_rect] =
+[control_germany_date_day_font] =
+[control_germany_date_day_font_color] = 
+
+[control_germany_date_week_rect] = 
+[control_germany_date_week_font] =
+[control_germany_date_week_font_color] =
+
+[control_spanish_date_month_rect] =
+[control_spanish_date_month_font] = 
+[control_spanish_date_month_font_color] =  
+
+[control_spanish_date_day_rect] = 
+[control_spanish_date_day_font] = 
+[control_spanish_date_day_font_color] = 
+
+[control_spanish_date_week_rect] =
+[control_spanish_date_week_font] =
+[control_spanish_date_week_font_color] = 
+
+[control_french_date_month_rect] =
+[control_french_date_month_font] =
+[control_french_date_month_font_color] =
+
+[control_french_date_day_rect] =
+[control_french_date_day_font] =
+[control_french_date_day_font_color] =
+
+[control_french_date_week_rect] =
+[control_french_date_week_font] =
+[control_french_date_week_font_color] =
+//表盘时间
+[time_hour_high_pos] =
+[time_hour_high_font] =
+[time_hour_high_font_color] =
+
+[time_hour_low_pos] =
+[time_hour_low_font] =
+[time_hour_low_font_color] =
+
+[time_minute_high_pos] =
+[time_minute_high_font] =
+[time_minute_high_font_color] =
+ 
+[time_minute_low_pos] =
+[time_minute_low_font] =
+[time_minute_low_font_color] = 
+
+[time_second_high_pos] = 
+[time_second_high_font] =
+[time_second_high_font_color] =
+
+[time_second_low_pos] =
+[time_second_low_font] =
+[time_second_low_font_color] =
+//水平对齐的表盘时间
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+//注意autoalign_time_digit_one_real_xsize要小于autoalign_time_font里面图片的xsize
+[autoalign_time_rect] = {59,203,221,243,hcenter|vcenter}
+[autoalign_time_colon_icon] = icon\time_colon.png
+[autoalign_time_digit_one_real_xsize] =30
+[autoalign_time_font] =40x40
+[autoalign_time_font_color] = 
+
+//表盘日期
+//格式rect = {x0,y0,x1,y1,left/hcenter/right | top/vcenter/bottom}
+[english_date_month_rect] ={140,179,164,199,hcenter|vcenter}
+[english_date_month_font] =13x19
+[english_date_month_font_color] = 
+
+[english_date_day_rect] ={169,179,193,199,hcenter|vcenter}
+[english_date_day_font] =13x19
+[english_date_day_font_color] = 
+
+[english_date_week_rect] = {90,177,140,201,hcenter|vcenter}
+[english_date_week_font] = english_week
+[english_date_week_font_color] =
+
+[chinese_date_month_rect] ={140,179,164,199,hcenter|vcenter}
+[chinese_date_month_font] =13x19
+[chinese_date_month_font_color] = 
+[chinese_month_icon] = 
+
+[chinese_date_day_rect] ={169,179,193,199,hcenter|vcenter}
+[chinese_date_day_font] =13x19
+[chinese_date_day_font_color] =
+
+[chinese_date_week_rect] = {90,177,140,201,hcenter|vcenter}
+[chinese_date_week_font] = chinese_week
+[chinese_date_week_font_color] =
+
+[chinese_tw_date_month_rect] ={140,179,164,199,hcenter|vcenter}
+[chinese_tw_date_month_font] =13x19
+[chinese_tw_date_month_font_color] = 
+
+[chinese_tw_date_day_rect] ={169,179,193,199,hcenter|vcenter}
+[chinese_tw_date_day_font] =13x19
+[chinese_tw_date_day_font_color] = 
+
+[chinese_tw_date_week_rect] = {90,177,140,201,hcenter|vcenter}
+[chinese_tw_date_week_font] =tw_week
+[chinese_tw_date_week_font_color] =
+
+[germany_date_month_rect] ={140,179,164,199,hcenter|vcenter}
+[germany_date_month_font] =13x19
+[germany_date_month_font_color] = 
+
+[germany_date_day_rect] ={169,179,193,199,hcenter|vcenter}
+[germany_date_day_font] =13x19
+[germany_date_day_font_color] = 
+
+[germany_date_week_rect] = {90,177,140,201,hcenter|vcenter}
+[germany_date_week_font] = germany_week
+[germany_date_week_font_color] =
+
+[spanish_date_month_rect] ={140,179,164,199,hcenter|vcenter}
+[spanish_date_month_font] =13x19
+[spanish_date_month_font_color] = 
+
+[spanish_date_day_rect] ={169,179,193,199,hcenter|vcenter}
+[spanish_date_day_font] =13x19
+[spanish_date_day_font_color] = 
+
+[spanish_date_week_rect] = {90,177,140,201,hcenter|vcenter}
+[spanish_date_week_font] = spanish_week
+[spanish_date_week_font_color] =
+
+[french_date_month_rect] ={140,179,164,199,hcenter|vcenter}
+[french_date_month_font] =13x19
+[french_date_month_font_color] =
+
+[french_date_day_rect] ={169,179,193,199,hcenter|vcenter}
+[french_date_day_font] =13x19
+[french_date_day_font_color] =
+
+[french_date_week_rect] = {90,177,140,201,hcenter|vcenter}
+[french_date_week_font] =french_week
+[french_date_week_font_color] =
+
+[japanese_date_month_rect] ={140,179,164,199,hcenter|vcenter}
+[japanese_date_month_font] =13x19
+[japanese_date_month_font_color] =
+
+[japanese_date_day_rect] ={169,179,193,199,hcenter|vcenter}
+[japanese_date_day_font] =13x19
+[japanese_date_day_font_color] =
+
+[japanese_date_week_rect] ={90,177,140,201,hcenter|vcenter}
+[japanese_date_week_font] =rb_week
+[japanese_date_week_font_color] =
+
+[thai_date_month_rect] ={140,179,164,199,hcenter|vcenter}
+[thai_date_month_font] =13x19
+[thai_date_month_font_color] =
+
+[thai_date_day_rect] ={169,179,193,199,hcenter|vcenter}
+[thai_date_day_font] =13x19
+[thai_date_day_font_color] =
+
+[thai_date_week_rect] ={90,177,140,201,hcenter|vcenter}
+[thai_date_week_font] =tg_week
+[thai_date_week_font_color] =
+
+[polish_date_month_rect] ={140,179,164,199,hcenter|vcenter}
+[polish_date_month_font] =13x19
+[polish_date_month_font_color] =
+
+[polish_date_day_rect] ={169,179,193,199,hcenter|vcenter}
+[polish_date_day_font] =13x19
+[polish_date_day_font_color] =
+
+[polish_date_week_rect] ={90,177,140,201,hcenter|vcenter}
+[polish_date_week_font] =bl_week
+[polish_date_week_font_color] =
+
+[portugal_date_month_rect] ={140,179,164,199,hcenter|vcenter}
+[portugal_date_month_font] =13x19
+[portugal_date_month_font_color] =
+
+[portugal_date_day_rect] ={169,179,193,199,hcenter|vcenter}
+[portugal_date_day_font] =13x19
+[portugal_date_day_font_color] =
+
+[portugal_date_week_rect] ={90,177,140,201,hcenter|vcenter}
+[portugal_date_week_font] =pty_week
+[portugal_date_week_font_color] =
+
+[italian_date_month_rect] ={140,179,164,199,hcenter|vcenter}
+[italian_date_month_font] =13x19
+[italian_date_month_font_color] =
+
+[italian_date_day_rect] ={169,179,193,199,hcenter|vcenter}
+[italian_date_day_font] =13x19
+[italian_date_day_font_color] =
+
+[italian_date_week_rect] ={90,177,140,201,hcenter|vcenter}
+[italian_date_week_font] =ydl_week
+[italian_date_week_font_color] =
+
+//表盘指针-贴图（工具根据贴图的大小自动计算指针的旋转中心点）
+#------------------------------------------> 时钟指针图片 （显示的内容以外，都需透明）
+[time_hour_icon]=
+#------------------------------------------> 分钟指针图片 （显示的内容以外，都需透明）
+[time_minute_icon]=
+#------------------------------------------> 秒钟指针图片 （显示的内容以外，都需透明）
+[time_second_icon]=
+#------------------------------------------> 中心原点图标icon1，在时钟指针和分钟指针的上一图层（显示的内容以外，都需透明）
+[time_center_polygon_icon1]=polygon\cen.png
+#------------------------------------------> 中心原点图标icon2，在时钟指针和分钟指针和秒钟指针图片的上一图层（显示的内容以外，都需透明）
+[time_center_polygon_icon2] =
+//time_center_pos默认为当前表盘的xsize和ysize的一半
+[time_center_pos]={140,140}

@@ -1,0 +1,884 @@
+/*!
+ * coros-face-exporter.js
+ * ---------------------------------------------------------------------------
+ * Turns a studio design (phase 2a's model) into an installable COROS watch-face
+ * ZIP.  Browser-only, dependency-free, loaded as a sibling <script>.
+ *
+ * Everything it writes is a *config.txt* edit or a *glyph PNG* replacement:
+ *
+ *   1. geometry    — already applied to each tree's configText by the studio
+ *                    (renderer.setElementBounds / setConfigValues), replayed
+ *                    proportionally onto trees the user has not touched.
+ *   2. colour      — `0xRRGGBB` into the element's existing `*_font_color` key.
+ *                    The key must already exist in that tree; never invented.
+ *   3. visibility  — "absent" in this format is an empty value, so hiding an
+ *                    element blanks its own keys **and its layout-group
+ *                    siblings** (the same date element exists once per language
+ *                    — `english_date_week_rect`, `chinese_date_week_rect`, … —
+ *                    and hiding only the English one would leave the others
+ *                    drawing on a watch set to another language).
+ *   4. font baking — when an element has a font family, its digit / weekday /
+ *                    month-label PNGs are re-rendered with that font at
+ *                    *exactly the template's cell dimensions*: same folder,
+ *                    same filenames, same pixel size, only the art changes.
+ *                    The firmware's layout is therefore untouched.
+ *   5. root config — the archive root `config.txt` is an alias of one tree
+ *                    (LOWER DOWN: watchface_240x240, 295/297 keys identical).
+ *                    The same key edits are applied to it, on its own bytes.
+ *
+ * Encoding: the config files are GBK.  Every value written here is plain ASCII,
+ * and the patcher edits the **original bytes** in place, so comments, key order,
+ * CRLF and all non-ASCII bytes survive verbatim — no GBK encoder is needed.
+ *
+ * The ZIP writer copies the original compressed payload for every entry it does
+ * not change (byte-identical content, same method, same DOS timestamp) and only
+ * re-deflates the entries it really rewrites.
+ *
+ * Public API:
+ *   CorosFaceExporter.plan(input)                -> Plan
+ *   CorosFaceExporter.build(input, plan)         -> Promise<{bytes, fileName, report}>
+ *   CorosFaceExporter.verify(input, bytes, opts) -> Promise<VerifyReport>
+ *   CorosFaceExporter.writeZip(entries)          -> Promise<Uint8Array>
+ *   CorosFaceExporter.patchConfigBytes(bytes, edits)
+ *   CorosFaceExporter.detectRootAlias(rootPairs, treePairs)
+ *   CorosFaceExporter.crc32(bytes)
+ * ---------------------------------------------------------------------------
+ */
+(function (global) {
+  "use strict";
+
+  var CW = global.CorosWatchface;
+
+  /* ======================================================================
+   * CRC-32
+   * ====================================================================*/
+
+  var CRC_TABLE = (function () {
+    var t = new Uint32Array(256);
+    for (var n = 0; n < 256; n++) {
+      var c = n;
+      for (var k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+
+  function crc32(bytes) {
+    var c = 0xffffffff;
+    for (var i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  /* ======================================================================
+   * ZIP writer
+   * ====================================================================*/
+
+  function deflateRaw(bytes) {
+    if (typeof CompressionStream !== "function") return Promise.resolve(null);
+    try {
+      var cs = new CompressionStream("deflate-raw");
+      return new Response(new Blob([bytes]).stream().pipeThrough(cs))
+        .arrayBuffer()
+        .then(function (buf) { return new Uint8Array(buf); })
+        .catch(function () { return null; });
+    } catch (err) {
+      return Promise.resolve(null);
+    }
+  }
+
+  function u16(v) { return [v & 0xff, (v >> 8) & 0xff]; }
+  function u32(v) { return [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff]; }
+
+  /**
+   * entries: {rawName, flags, method, time, date, crc32, payload,
+   *           uncompressedSize, isDirectory}
+   * `payload` is the stored byte stream (already deflated when method === 8).
+   */
+  async function writeZip(entries) {
+    var chunks = [];
+    var central = [];
+    var offset = 0;
+    function push(u8) { chunks.push(u8); offset += u8.length; }
+
+    for (var i = 0; i < entries.length; i++) {
+      var e = entries[i];
+      var name = e.rawName;
+      var localOffset = offset;
+      // Bit 3 (data descriptor) is cleared: we always write the real CRC and
+      // sizes into the local header.  Bit 11 (UTF-8 name) and everything else is
+      // preserved.
+      var localFlags = (e.flags || 0) & ~0x08;
+      var cdName = e.rawNameCentral || name;
+      push(new Uint8Array([].concat(
+        u32(0x04034b50), u16(20), u16(localFlags), u16(e.method),
+        u16(e.time || 0), u16(e.date || 0),
+        u32(e.crc32), u32(e.payload.length), u32(e.uncompressedSize),
+        u16(name.length), u16(0)
+      )));
+      push(name);
+      push(e.payload);
+      central.push({
+        name: cdName, flags: localFlags, method: e.method,
+        time: e.time || 0, date: e.date || 0, crc32: e.crc32,
+        compSize: e.payload.length, uncompSize: e.uncompressedSize,
+        localOffset: localOffset, isDirectory: e.isDirectory === true
+      });
+    }
+
+    var cdStart = offset;
+    for (var j = 0; j < central.length; j++) {
+      var c = central[j];
+      var extAttrs = c.isDirectory ? 0x41ed0010 : 0x81a40000;
+      var rec = new Uint8Array([].concat(
+        u32(0x02014b50), u16(0x031e), u16(20), u16(c.flags), u16(c.method),
+        u16(c.time), u16(c.date), u32(c.crc32),
+        u32(c.compSize), u32(c.uncompSize),
+        u16(c.name.length), u16(0), u16(0), u16(0), u16(0),
+        u32(extAttrs), u32(c.localOffset)
+      ));
+      var buf = new Uint8Array(rec.length + c.name.length);
+      buf.set(rec, 0);
+      buf.set(c.name, rec.length);
+      push(buf);
+    }
+    var cdSize = offset - cdStart;
+    push(new Uint8Array([].concat(
+      u32(0x06054b50), u16(0), u16(0),
+      u16(central.length), u16(central.length),
+      u32(cdSize), u32(cdStart), u16(0)
+    )));
+
+    var total = 0;
+    chunks.forEach(function (c) { total += c.length; });
+    var out = new Uint8Array(total);
+    var p = 0;
+    chunks.forEach(function (c) { out.set(c, p); p += c.length; });
+    return out;
+  }
+
+  /* ======================================================================
+   * Config bytes: ASCII-only in-place value patcher
+   * ====================================================================*/
+
+  function decodeConfig(bytes) {
+    try { return new TextDecoder("gbk").decode(bytes); }
+    catch (err) {
+      try { return new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+      catch (err2) { return new TextDecoder("latin1").decode(bytes); }
+    }
+  }
+
+  function pairsOfBytes(bytes) { return CW.parseWatchfaceConfigText(decodeConfig(bytes)); }
+  function pairsOfText(text) { return CW.parseWatchfaceConfigText(text); }
+
+  /** Splits bytes into {lines:[Uint8Array], eols:[Uint8Array]} keeping EOLs verbatim. */
+  function splitLinesBytes(bytes) {
+    var lines = [];
+    var eols = [];
+    var start = 0;
+    for (var i = 0; i < bytes.length; i++) {
+      if (bytes[i] !== 0x0a) continue;
+      var contentEnd = i;
+      if (contentEnd > start && bytes[contentEnd - 1] === 0x0d) contentEnd--;
+      lines.push(bytes.subarray(start, contentEnd));
+      eols.push(bytes.subarray(contentEnd, i + 1));
+      start = i + 1;
+    }
+    lines.push(bytes.subarray(start));
+    eols.push(bytes.subarray(bytes.length, bytes.length));
+    return { lines: lines, eols: eols };
+  }
+
+  /**
+   * Rewrites the ASCII value of `[key]=value` lines in place.  Only ASCII values
+   * are supported (everything this exporter writes is ASCII); a non-ASCII value
+   * is skipped and reported in `skipped`.
+   * Returns {bytes, changed:[key], missing:[key], skipped:[key]}.
+   */
+  function patchConfigBytes(bytes, edits) {
+    var out = { bytes: bytes, changed: [], missing: [], skipped: [] };
+    if (!edits || edits.size === 0) return out;
+    var split = splitLinesBytes(bytes);
+    var seen = new Set();
+    var pieces = [];
+    for (var li = 0; li < split.lines.length; li++) {
+      var line = split.lines[li];
+      var m = matchKeyLine(line);
+      if (m && edits.has(m.key)) {
+        var newVal = String(edits.get(m.key));
+        seen.add(m.key);
+        var ascii = true;
+        for (var ci = 0; ci < newVal.length; ci++) if (newVal.charCodeAt(ci) > 0x7f) { ascii = false; break; }
+        if (ascii) {
+          var valueBytes = new Uint8Array(newVal.length);
+          for (var vi = 0; vi < newVal.length; vi++) valueBytes[vi] = newVal.charCodeAt(vi);
+          var rebuilt = new Uint8Array(m.head.length + valueBytes.length + m.tail.length);
+          rebuilt.set(m.head, 0);
+          rebuilt.set(valueBytes, m.head.length);
+          rebuilt.set(m.tail, m.head.length + valueBytes.length);
+          pieces.push(rebuilt);
+          if (out.changed.indexOf(m.key) < 0) out.changed.push(m.key);
+        } else {
+          pieces.push(line);
+          if (out.skipped.indexOf(m.key) < 0) out.skipped.push(m.key);
+        }
+      } else {
+        pieces.push(line);
+      }
+      pieces.push(split.eols[li]);
+    }
+    edits.forEach(function (_v, key) { if (!seen.has(key)) out.missing.push(key); });
+    var total = 0;
+    pieces.forEach(function (p) { total += p.length; });
+    var joined = new Uint8Array(total);
+    var at = 0;
+    pieces.forEach(function (p) { joined.set(p, at); at += p.length; });
+    out.bytes = joined;
+    return out;
+  }
+
+  /**
+   * Recognises `[key]=value` in a byte line.  Returns
+   *   {key, head (bytes up to and including `=` plus the following spaces),
+   *    tail (trailing spaces)}
+   * GBK lead bytes are >= 0x81 so they can never be confused with `[`, `]`, `=`
+   * or a space; comments are untouched because they never match.
+   */
+  function matchKeyLine(line) {
+    var s = 0;
+    while (s < line.length && (line[s] === 0x20 || line[s] === 0x09)) s++;
+    if (s >= line.length || line[s] !== 0x5b) return null;
+    var close = -1;
+    for (var k = s + 1; k < line.length; k++) {
+      if (line[k] === 0x5d) { close = k; break; }
+      if (line[k] === 0x0a) return null;
+    }
+    if (close < 0) return null;
+    var key = "";
+    for (var kk = s + 1; kk < close; kk++) {
+      if (line[kk] > 0x7f) return null;                 // ASCII keys only
+      key += String.fromCharCode(line[kk]);
+    }
+    var eq = -1;
+    for (var k2 = close + 1; k2 < line.length; k2++) {
+      if (line[k2] === 0x3d) { eq = k2; break; }
+      if (line[k2] !== 0x20 && line[k2] !== 0x09) return null;
+    }
+    if (eq < 0) return null;
+    var headEnd = eq + 1;
+    while (headEnd < line.length && (line[headEnd] === 0x20 || line[headEnd] === 0x09)) headEnd++;
+    var tailStart = line.length;
+    while (tailStart > headEnd && (line[tailStart - 1] === 0x20 || line[tailStart - 1] === 0x09)) tailStart--;
+    return {
+      key: key.trim(),
+      head: line.subarray(0, headEnd),
+      tail: line.subarray(tailStart)
+    };
+  }
+
+  /* ======================================================================
+   * Root-config alias detection
+   * ====================================================================*/
+
+  function detectRootAlias(rootPairs, treePairs, opts) {
+    opts = opts || {};
+    var minRatio = opts.minRatio == null ? 0.95 : opts.minRatio;
+    var best = null;
+    Object.keys(treePairs).forEach(function (dir) {
+      var a = rootPairs, b = treePairs[dir];
+      var keys = new Set();
+      a.forEach(function (_v, k) { keys.add(k); });
+      b.forEach(function (_v, k) { keys.add(k); });
+      var diffs = [];
+      keys.forEach(function (k) { if (a.get(k) !== b.get(k)) diffs.push(k); });
+      var total = keys.size || 1;
+      if (!best || diffs.length < best.diffs.length) {
+        best = { dir: dir, ratio: (total - diffs.length) / total, diffs: diffs, total: total };
+      }
+    });
+    if (!best || best.ratio < minRatio) return null;
+    return best;
+  }
+
+  /* ======================================================================
+   * Plan
+   * ====================================================================*/
+
+  /** Suffixes that make up "the same element" in every language variant. */
+  var GROUP_SIBLING_SUFFIX = {
+    weekday: ["_date_week_rect", "_date_week_font", "_date_week_font_color"],
+    dateMonth: ["_date_month_rect", "_date_month_font", "_date_month_font_color"],
+    dateDay: ["_date_day_rect", "_date_day_font", "_date_day_font_color"]
+  };
+
+  function hexColor(v) {
+    if (!v) return null;
+    var t = String(v).trim();
+    var m = /^#?([0-9a-fA-F]{6})$/.exec(t);
+    if (m) return "0x" + m[1].toLowerCase();
+    var m3 = /^#?([0-9a-fA-F]{3})$/.exec(t);
+    if (m3) {
+      var h = m3[1];
+      return "0x" + (h[0] + h[0] + h[1] + h[1] + h[2] + h[2]).toLowerCase();
+    }
+    return null;
+  }
+
+  /**
+   * Builds the export plan.  Pure: reads the studio snapshot, writes nothing.
+   *
+   * input = {
+   *   index,            // CorosWatchface.readZipIndex(originalZipArrayBuffer)
+   *   trees,            // dir -> configText (studio state, geometry applied)
+   *   originalConfigs,  // dir -> configText as shipped
+   *   scenes,           // dir -> CorosWatchface Scene built from `trees`
+   *   originalBounds,   // dir -> elementId -> {x,y,w,h} before geometry replay
+   *   styleOverrides,   // elementId -> {fontFamily,color,scale,rotation,opacity}
+   *   visibility,       // elementId -> boolean
+   *   hasCompiledBin, treeOrder, faceName
+   * }
+   */
+  function plan(input) {
+    var index = input.index;
+    var byName = new Map();
+    index.entries.forEach(function (e) { byName.set(e.name, e); });
+    var treeDirs = input.treeOrder || Object.keys(input.trees);
+    var patched = [];
+    var unexportable = [];
+    var notes = [];
+
+    /* ---- root config alias ------------------------------------------- */
+    var rootEntry = byName.get("config.txt");
+    var alias = null;
+    if (rootEntry) {
+      var rootPairs = pairsOfBytes(rootEntry.bytes);
+      var treePairs = {};
+      treeDirs.forEach(function (dir) {
+        var e = byName.get(dir + "/config.txt");
+        if (e) treePairs[dir] = pairsOfBytes(e.bytes);
+      });
+      alias = detectRootAlias(rootPairs, treePairs);
+      if (!rootEntry) {
+        notes.push("这个包里没有根目录 config.txt（LARGE 就是这种），不存在别名同步问题。");
+      } else if (alias) {
+        notes.push("根目录 config.txt 被识别为 " + alias.dir + " 的别名：" +
+          (alias.total - alias.diffs.length) + "/" + alias.total + " 个键值相同" +
+          (alias.diffs.length ? ("（仅 " + alias.diffs.join("、") + " 不同）") : "") +
+          "；同一批键改动会以它自己的字节格式写入根 config.txt。");
+      } else {
+        notes.push("根目录 config.txt 与任何分辨率树都不匹配（匹配率低于 95%），无法确定它属于哪棵树，因此保持原样、不写入。");
+      }
+    }
+
+    var stats = {};
+    treeDirs.forEach(function (dir) {
+      var cfgEntry = byName.get(dir + "/config.txt");
+      if (!cfgEntry) return;
+      var scene = input.scenes[dir];
+      var edits = new Map();
+      var per = { dir: dir, geometry: 0, geometryKeys: [], color: 0, colorKeys: [], hidden: 0, hiddenEls: [],
+                  hiddenKeys: [], baked: 0, fonts: [], keyCount: 0, conflicts: [] };
+      var config = scene ? scene.config : pairsOfBytes(cfgEntry.bytes);
+      var setKey = function (key, value) {
+        if (!config.has(key)) return false;
+        if (edits.has(key) && edits.get(key) !== value && per.conflicts.indexOf(key) < 0) per.conflicts.push(key);
+        edits.set(key, value);
+        return true;
+      };
+
+      /* 1. geometry + anything else the studio already changed in the text.
+       *    The editor's configText is the source of truth for what the user saw,
+       *    so every key whose value differs from the shipped file is written into
+       *    the archive.  (Geometry never goes through a separate code path: it is
+       *    the renderer's own setElementBounds output, exactly as previewed.) */
+      if (input.originalConfigs && input.originalConfigs[dir] != null && scene) {
+        var before = pairsOfText(input.originalConfigs[dir]);
+        var after = pairsOfText(scene.configText);
+        after.forEach(function (v, k) {
+          var old = before.get(k);
+          var nv = String(v).trim();
+          if (old === undefined) {
+            per.newKeys = (per.newKeys || []).concat([k]);
+            return;
+          }
+          if (old === nv) return;
+          if (!config.has(k)) return;
+          edits.set(k, nv);
+          per.keyCountText = (per.keyCountText || 0) + 1;
+          if (/^\{/.test(nv)) { per.geometry++; per.geometryKeys.push(k); }
+          else { per.other = (per.other || 0) + 1; per.otherKeys = (per.otherKeys || []).concat([k]); }
+        });
+      }
+
+      /* 2. colour */
+      (scene ? scene.elements : []).forEach(function (el) {
+        var st = (input.styleOverrides || {})[el.id] || {};
+        var want = hexColor(st.color);
+        if (!want) return;
+        if (el.kind === "dateSeparator") {
+          unexportable.push({ elementId: el.id, kind: el.kind, feature: "颜色",
+            why: "日期分隔符由固件绘制，没有自己的 *_font_color 键；它只能借用月份/日期的颜色键，写进去会连日期数字一起改色" });
+          return;
+        }
+        if (el.kind === "background" || el.kind === "progressArc") {
+          unexportable.push({ elementId: el.id, kind: el.kind, feature: "颜色",
+            why: "该元素是贴图/弧形，config.txt 里没有它的文字颜色键" });
+          return;
+        }
+        var keys = (el.colorKeys || []).filter(Boolean);
+        if (!keys.length) {
+          unexportable.push({ elementId: el.id, kind: el.kind, feature: "颜色",
+            why: "该元素在 config.txt 中没有 *_font_color 键" });
+          return;
+        }
+        var wrote = 0;
+        keys.forEach(function (key) { if (setKey(key, want)) { wrote++; per.colorKeys.push(key); } });
+        if (wrote) per.color++;
+        else {
+          unexportable.push({ elementId: el.id, kind: el.kind, feature: "颜色",
+            why: keys.join("、") + " 在 " + dir + " 的 config.txt 中不存在，未写入（不凭空造键）" });
+        }
+      });
+
+      /* 3. visibility */
+      (scene ? scene.elements : []).forEach(function (el) {
+        if (input.visibility[el.id] !== false) return;
+        var own = [].concat(el.posKeys || [], el.rectKeys || [], el.fontKey ? [el.fontKey] : []);
+        if (el.visibleKey && el.visibleKey !== el.fontKey) own.push(el.visibleKey);
+        var extra = [];
+        var suffixes = GROUP_SIBLING_SUFFIX[el.kind];
+        if (suffixes) {
+          suffixes.forEach(function (suffix) {
+            config.forEach(function (_v, k) {
+              if (k.length > suffix.length && k.slice(-suffix.length) === suffix) extra.push(k);
+            });
+          });
+        }
+        var keys = own.concat(extra).filter(function (k, i, a) { return a.indexOf(k) === i; });
+        if (!keys.length) {
+          unexportable.push({ elementId: el.id, kind: el.kind, feature: "隐藏",
+            why: "该元素没有可清空的 config 键（由固件绘制）" });
+          return;
+        }
+        var blanked = 0;
+        keys.forEach(function (key) { if (setKey(key, "")) { blanked++; per.hiddenKeys.push(key); } });
+        if (blanked) { per.hidden++; per.hiddenEls.push(el.id); }
+        // 控件槽：它的位置键 rect_control1_pos 是所有控件数值共用的原点，清掉会连带
+        // 废掉另外 11 种数值，所以只清当前数值自己的键 —— 导出包里这一格仍会按当前
+        // 选中的数值显示。校验会因此报出差异，这里先说清楚。
+        if (el.kind === "complication" && config.has("rect_control1_pos")) {
+          unexportable.push({ elementId: el.id, kind: el.kind, feature: "隐藏",
+            why: "控件槽的位置键 rect_control1_pos 与另外 11 种数值共用，清空会连带废掉它们；"
+              + "所以只清空当前数值的键，导出包里这一格仍会显示你选中的数值（一致性校验会因此有差异）" });
+        }
+      });
+
+      /* 4. font baking */
+      (scene ? scene.elements : []).forEach(function (el) {
+        var st = (input.styleOverrides || {})[el.id] || {};
+        if (!st.fontFamily) return;
+        if (!el.font || !el.font.folder) {
+          unexportable.push({ elementId: el.id, kind: el.kind, feature: "字体",
+            why: "该元素不是文字/数字串，没有字体文件夹可以替换" });
+          return;
+        }
+        if (st.scale && Math.abs(st.scale - 1) > 1e-6) {
+          unexportable.push({ elementId: el.id, kind: el.kind,
+            feature: "字号（缩放 " + st.scale + "×）",
+            why: "烘焙只能在模板原有的字形格子里换像素；放大字号需要改名/改尺寸，会改变固件布局，本阶段不做。字号会按 1× 烘焙" });
+        }
+        var n = el.font.images.length + (el.kind === "autoTime" ? 1 : 0);
+        var cellFile = el.font.folder && el.font.folder.files && el.font.folder.files[0];
+        per.fonts.push({ elementId: el.id, folder: el.font.folder.folder,
+                         cell: cellFile ? cellFile.width + "×" + cellFile.height : "?",
+                         glyphs: n });
+        per.baked += n;
+      });
+
+      /* 5. what geometry cannot be written back ------------------------- */
+      var orig = (input.originalBounds || {})[dir] || {};
+      (scene ? scene.elements : []).forEach(function (el) {
+        var ob = orig[el.id];
+        var nb = el.bounds;
+        if (!ob) return;
+        var moved = Math.abs(ob.x - nb.x) > 0.5 || Math.abs(ob.y - nb.y) > 0.5;
+        var resized = Math.abs(ob.w - nb.w) > 0.5 || Math.abs(ob.h - nb.h) > 0.5;
+        var hasRect = (el.rectKeys || []).length > 0;
+        var hasPos = (el.posKeys || []).length > 0;
+        if (el.kind === "progressArc") {
+          if (moved || resized) {
+            unexportable.push({ elementId: el.id, kind: el.kind, feature: "位置/大小",
+              why: "进度弧的圆心半径写在 *_progress_arc 字段里，本期不导出弧形的几何" });
+          }
+          return;
+        }
+        if (!hasRect && !hasPos) {
+          if (moved) {
+            unexportable.push({ elementId: el.id, kind: el.kind, feature: "位置",
+              why: "config.txt 里没有该元素的坐标键（日期分隔符由固件绘制），位置改动只在预览里生效" });
+          }
+          if (resized) {
+            unexportable.push({ elementId: el.id, kind: el.kind, feature: "大小",
+              why: "config.txt 里没有该元素的尺寸键，大小改动只在预览里生效" });
+          }
+          return;
+        }
+        if (hasPos && !hasRect && resized) {
+          unexportable.push({ elementId: el.id, kind: el.kind, feature: "大小",
+            why: "该元素只有位置键（贴图定位字形），没有尺寸键；W/H 改动无法写入 config.txt。要放大请用「字号/缩放」烘焙字形或调整矩形元素" });
+        }
+      });
+
+      /* 6. rotation / opacity ------------------------------------------ */
+      (scene ? scene.elements : []).forEach(function (el) {
+        var st = (input.styleOverrides || {})[el.id] || {};
+        if (st.rotation) {
+          unexportable.push({ elementId: el.id, kind: el.kind, feature: "旋转 " + st.rotation + "°",
+            why: "config.txt 没有旋转字段，旋转只在预览里生效" });
+        }
+        if (st.opacity != null && Math.abs(st.opacity - 1) > 1e-6) {
+          unexportable.push({ elementId: el.id, kind: el.kind, feature: "不透明度 " + st.opacity,
+            why: "config.txt 没有不透明度字段，只有整层显隐（清空键）可以导出" });
+        }
+      });
+
+      if (per.newKeys && per.newKeys.length) {
+        unexportable.push({ elementId: "(config)", kind: "config", feature: "新增键",
+          why: "这些键在原 config.txt 中不存在，本导出器只能改值、不能插行：" + per.newKeys.join("、") });
+      }
+      per.keyCount = edits.size;
+      stats[dir] = per;
+      patched.push({ dir: dir, edits: edits, stats: per });
+    });
+
+    var seenU = {};
+    unexportable = unexportable.filter(function (u) {
+      var k = u.elementId + "|" + u.feature;
+      if (seenU[k]) return false;
+      seenU[k] = true;
+      return true;
+    });
+
+    return {
+      patched: patched, stats: stats, unexportable: unexportable, notes: notes,
+      rootAlias: alias, hasCompiledBin: !!input.hasCompiledBin, trees: treeDirs
+    };
+  }
+
+  /* ======================================================================
+   * Font baking
+   * ====================================================================*/
+
+  function pngBytesFromCanvas(canvas) {
+    return new Promise(function (resolve, reject) {
+      canvas.toBlob(function (blob) {
+        if (!blob) { reject(new Error("canvas.toBlob 失败")); return; }
+        blob.arrayBuffer().then(function (b) { resolve(new Uint8Array(b)); });
+      }, "image/png");
+    });
+  }
+
+  /** The text each glyph file of a folder holds (same addressing the preview uses). */
+  function glyphTexts(folder, count) {
+    var out = [];
+    for (var i = 0; i < count; i++) {
+      if (folder.kind === "week") out.push(CW.WEEKDAY_LABELS[i] != null ? CW.WEEKDAY_LABELS[i] : String(i));
+      else if (folder.kind === "month") out.push(CW.MONTH_LABELS[(i + 11) % 12] != null ? CW.MONTH_LABELS[(i + 11) % 12] : String(i));
+      else out.push(String(i));
+    }
+    return out;
+  }
+
+  function pngDimensions(bytes) {
+    if (bytes.length > 24 && bytes[0] === 0x89 && bytes[1] === 0x50) {
+      return {
+        width: ((bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19]) >>> 0,
+        height: ((bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23]) >>> 0
+      };
+    }
+    return { width: 0, height: 0 };
+  }
+
+  /**
+   * Renders every glyph of `element`'s font folder with `style`, at each file's
+   * own cell size.  Uses the renderer's own text-cell code, so baked art and
+   * preview art are byte-identical in intent.
+   */
+  function bakeFontGlyphs(element, style) {
+    var folder = element.font && element.font.folder;
+    if (!folder) return [];
+    var texts = glyphTexts(folder, folder.files.length);
+    var out = [];
+    for (var i = 0; i < folder.files.length; i++) {
+      var file = folder.files[i];
+      if (!file.width || !file.height) continue;
+      out.push({
+        path: file.path,
+        canvas: CW.renderTextCell(texts[i], file.width, file.height, style),
+        w: file.width, h: file.height, text: texts[i]
+      });
+    }
+    return out;
+  }
+
+  /* ======================================================================
+   * Build
+   * ====================================================================*/
+
+  async function build(input, planObject) {
+    var planSpec = planObject || plan(input);
+    var index = input.index;
+    var byName = new Map();
+    index.entries.forEach(function (e) { byName.set(e.name, e); });
+    var replacements = new Map();
+    var report = { trees: {}, baked: [], replaced: [], rootConfigPatched: false, rootConfigSkipped: false };
+
+    /* ---- config edits -------------------------------------------------- */
+    planSpec.patched.forEach(function (p) {
+      var entry = byName.get(p.dir + "/config.txt");
+      if (!entry) return;
+      var res = patchConfigBytes(entry.bytes, p.edits);
+      replacements.set(entry.name, res.bytes);
+      report.trees[p.dir] = {
+        changedKeys: res.changed, missingKeys: res.missing, skippedKeys: res.skipped,
+        stats: p.stats, bytes: res.bytes.length, originalBytes: entry.bytes.length
+      };
+    });
+
+    /* ---- root config: the same key edits, on its own bytes ------------- */
+    var rootEdit = new Map();
+    if (planSpec.rootAlias) {
+      planSpec.patched.forEach(function (p) {
+        if (p.dir !== planSpec.rootAlias.dir) return;
+        p.edits.forEach(function (v, k) { rootEdit.set(k, v); });
+      });
+    }
+    if (planSpec.rootAlias && rootEdit.size) {
+      var rootEntry = byName.get("config.txt");
+      if (rootEntry) {
+        var rres = patchConfigBytes(rootEntry.bytes, rootEdit);
+        replacements.set(rootEntry.name, rres.bytes);
+        report.rootConfigPatched = true;
+        report.rootApplied = rres.changed;
+        report.rootMissing = rres.missing;
+        report.rootSkipped = rres.skipped;
+      }
+    } else if (!planSpec.rootAlias) {
+      report.rootConfigSkipped = true;
+    }
+
+    /* ---- font baking --------------------------------------------------- */
+    var treeDirs = planSpec.trees || Object.keys(input.trees);
+    for (var t = 0; t < treeDirs.length; t++) {
+      var dir = treeDirs[t];
+      var scene = input.scenes[dir];
+      if (!scene) continue;
+      for (var e = 0; e < scene.elements.length; e++) {
+        var el = scene.elements[e];
+        var st = (input.styleOverrides || {})[el.id] || {};
+        if (!st.fontFamily || !el.font || !el.font.folder) continue;
+        var baked = bakeFontGlyphs(el, st);
+        for (var g = 0; g < baked.length; g++) {
+          var item = baked[g];
+          var png = await pngBytesFromCanvas(item.canvas);
+          if (!png.length) continue;
+          replacements.set(item.path, png);
+          report.baked.push({ tree: dir, elementId: el.id, path: item.path, text: item.text,
+                              w: item.w, h: item.h, bytes: png.length });
+        }
+        // The auto-align time draws ':' from its own icon rather than from a font
+        // glyph; bake it too so the exported face stays visually consistent.
+        if (el.kind === "autoTime") {
+          var colonVal = scene.config.get("autoalign_time_colon_icon");
+          if (colonVal) {
+            var colonPath = dir + "/" + String(colonVal).replace(/\\/g, "/").replace(/^\.\//, "");
+            var colonEntry = byName.get(colonPath);
+            if (colonEntry) {
+              var dims = pngDimensions(colonEntry.bytes);
+              if (dims.width && dims.height) {
+                var cell = CW.renderTextCell(":", dims.width, dims.height, st);
+                var cb = await pngBytesFromCanvas(cell);
+                replacements.set(colonPath, cb);
+                report.baked.push({ tree: dir, elementId: el.id, path: colonPath, text: ":",
+                                    w: dims.width, h: dims.height, bytes: cb.length, colon: true });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    /* ---- assemble ------------------------------------------------------ */
+    var entries = [];
+    for (var i = 0; i < index.entries.length; i++) {
+      var src = index.entries[i];
+      var replacement = replacements.get(src.name);
+      if (replacement == null) {
+        entries.push({
+          rawName: src.rawName, rawNameCentral: src.rawNameCentral,
+          flags: src.flags, method: src.method,
+          time: src.time, date: src.date, crc32: src.crc32,
+          payload: src.rawPayload, uncompressedSize: src.uncompressedSize,
+          isDirectory: src.isDirectory
+        });
+        continue;
+      }
+      var deflated = src.method === 8 ? await deflateRaw(replacement) : null;
+      var useDeflate = deflated != null;
+      entries.push({
+        rawName: src.rawName, rawNameCentral: src.rawNameCentral,
+        flags: src.flags, method: useDeflate ? 8 : 0,
+        time: src.time, date: src.date, crc32: crc32(replacement),
+        payload: useDeflate ? deflated : replacement,
+        uncompressedSize: replacement.length, isDirectory: false
+      });
+      report.replaced.push({ path: src.name, from: src.uncompressedSize, to: replacement.length,
+                             method: useDeflate ? "deflate" : "store" });
+    }
+
+    var bytes = await writeZip(entries);
+    var base = String(input.faceName || "coros-face").replace(/[\\/:*?"<>|\s]+/g, "_").replace(/^_+|_+$/g, "");
+    return { bytes: bytes, fileName: (base || "coros-face") + ".zip", report: report, plan: planSpec };
+  }
+
+  /* ======================================================================
+   * Round-trip verification
+   * ====================================================================*/
+
+  function alphaMaskOf(canvas) {
+    var ctx = canvas.getContext("2d", { willReadFrequently: true });
+    var d = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    var m = new Uint8Array(canvas.width * canvas.height);
+    for (var i = 0, p = 0; i < m.length; i++, p += 4) m[i] = d[p + 3] > 100 ? 1 : 0;
+    return m;
+  }
+
+  function iouOf(a, b) {
+    var both = 0, onlyA = 0, onlyB = 0;
+    var n = Math.min(a.length, b.length);
+    for (var i = 0; i < n; i++) {
+      if (a[i] && b[i]) both++;
+      else if (a[i]) onlyA++;
+      else if (b[i]) onlyB++;
+    }
+    var union = both + onlyA + onlyB;
+    return { iou: union ? both / union : 1, both: both, onlyOracle: onlyA, onlyRender: onlyB };
+  }
+
+  function inkBox(mask, w, box) {
+    var x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1, n = 0;
+    for (var y = box.y0; y <= box.y1; y++) {
+      for (var x = box.x0; x <= box.x1; x++) {
+        if (mask[y * w + x]) {
+          n++;
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
+        }
+      }
+    }
+    return n ? { x0: x0, y0: y0, x1: x1, y1: y1, count: n } : null;
+  }
+
+  /**
+   * Re-opens `bytes`, rebuilds every patched tree and compares its render with
+   * the pre-export canvas, element by element.
+   *
+   *   input.beforeCanvases : {dir: canvas}  painted by the studio painter with
+   *                                          the full preview overrides
+   *   opts.paint(ctx, scene, styleOverrides, visibility) : the studio painter,
+   *                        called with EMPTY overrides for the exported scene —
+   *                        so anything preview-only legitimately shows up as a
+   *                        difference instead of being hidden.
+   */
+  async function verify(input, bytes, opts) {
+    opts = opts || {};
+    var pkg = await CW.openZip(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    var out = { trees: [], ok: true, pkg: pkg, images: {} };
+    var dirs = (input.plan && input.plan.trees) || Object.keys(input.trees);
+    for (var i = 0; i < dirs.length; i++) {
+      var dir = dirs[i];
+      var beforeCanvas = input.beforeCanvases && input.beforeCanvases[dir];
+      if (!beforeCanvas) continue;
+      var scene = await CW.buildScene(pkg, dir, {});
+      var canvas = document.createElement("canvas");
+      canvas.width = beforeCanvas.width;
+      canvas.height = beforeCanvas.height;
+      var ctx = canvas.getContext("2d", { willReadFrequently: true });
+      var s = canvas.width / scene.width;
+      ctx.save();
+      ctx.scale(s, s);
+      if (opts.paint) {
+        opts.paint(ctx, scene, {}, {}, s);
+      } else {
+        scene.draw(ctx, { time: input.time, values: input.values, backdrop: opts.backdrop || null });
+      }
+      ctx.restore();
+
+      var mA = alphaMaskOf(beforeCanvas);
+      var mB = alphaMaskOf(canvas);
+      var cmp = iouOf(mA, mB);
+      var w = canvas.width, h = canvas.height;
+      var els = [];
+      scene.elements.forEach(function (el) {
+        var b = el.bounds;
+        if (b.w <= 0 || b.h <= 0) return;
+        var pad = 3;
+        var box = {
+          x0: Math.max(0, Math.floor((b.x - pad) * s) + 1),
+          y0: Math.max(0, Math.floor((b.y - pad) * s) + 1),
+          x1: Math.min(w - 1, Math.ceil((b.x + b.w + pad) * s) - 1),
+          y1: Math.min(h - 1, Math.ceil((b.y + b.h + pad) * s) - 1)
+        };
+        if (box.x1 <= box.x0 || box.y1 <= box.y0) return;
+        var ba = inkBox(mA, w, box);
+        var bb = inkBox(mB, w, box);
+        var d = null;
+        if (ba && bb) {
+          d = { dx0: (bb.x0 - ba.x0) / s, dx1: (bb.x1 - ba.x1) / s,
+                dy0: (bb.y0 - ba.y0) / s, dy1: (bb.y1 - ba.y1) / s };
+        }
+        els.push({
+          id: el.id, kind: el.kind, before: ba, after: bb, delta: d,
+          worst: d ? Math.max(Math.abs(d.dx0), Math.abs(d.dx1), Math.abs(d.dy0), Math.abs(d.dy1)) : null
+        });
+      });
+      var worst = 0, worstEl = null;
+      els.forEach(function (e) {
+        if (e.worst == null) return;
+        if (e.worst > worst) { worst = e.worst; worstEl = e; }
+      });
+      var missing = [];
+      els.forEach(function (e) { if (e.before && !e.after) missing.push(e.id); });
+      var pass = cmp.iou >= 0.97;
+      if (!pass) out.ok = false;
+      out.trees.push({
+        dir: dir, iou: cmp.iou, both: cmp.both, onlyBefore: cmp.onlyOracle, onlyAfter: cmp.onlyRender,
+        worstElementDelta: worst,
+        worstElement: worstEl ? { id: worstEl.id, kind: worstEl.kind, delta: worstEl.delta } : null,
+        missingAfter: missing,
+        elements: els, pass: pass
+      });
+      out.images[dir] = { canvas: canvas, before: beforeCanvas };
+    }
+    return out;
+  }
+
+  global.CorosFaceExporter = {
+    version: "2b",
+    plan: plan,
+    build: build,
+    verify: verify,
+    writeZip: writeZip,
+    crc32: crc32,
+    patchConfigBytes: patchConfigBytes,
+    detectRootAlias: detectRootAlias,
+    glyphTexts: glyphTexts,
+    pngDimensions: pngDimensions,
+    deflateRaw: deflateRaw,
+    decodeConfig: decodeConfig,
+    pairsOfBytes: pairsOfBytes,
+    pairsOfText: pairsOfText
+  };
+})(typeof window !== "undefined" ? window : this);
