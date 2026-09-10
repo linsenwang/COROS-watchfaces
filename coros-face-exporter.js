@@ -335,6 +335,53 @@
     return out;
   }
 
+  /**
+   * 单个元素能导出哪些项 —— **界面的能力判断也走这里**，避免两套口径漂移。
+   * 判断只看元素身上有哪些键（posKeys / rectKeys / font / colorKeys）：
+   *   move  : 有 pos/rect 键才能把位置写回 config
+   *   size  : 只有 rect 键能写 W/H（只有 _pos 的贴图定位字形没有尺寸键）
+   *   color : 该元素自己的 *_font_color 键存在；日期分隔符由固件绘制，会连日期一起改色
+   *   font / scale / 字重 / 斜体：都需要字体文件夹（烘进字形贴图）
+   */
+  function exportSupport(el, scene) {
+    var hasRect = ((el.rectKeys || [])).length > 0;
+    var hasPos = ((el.posKeys || [])).length > 0;
+    var keys = function () { return scene && scene.config ? scene.config : null; };
+    var present = ((el.colorKeys || []).filter(Boolean)).filter(function (k) {
+      var c = keys(); return c ? c.has(k) : false;
+    });
+    var support = {};
+    support.move = (hasRect || hasPos)
+      ? { ok: true }
+      : { ok: false, why: el.kind === "background"
+            ? "背景由固件铺满，config.txt 里没有它的坐标键"
+            : el.kind === "dateSeparator"
+              ? "日期分隔符由固件绘制，config.txt 里没有它的坐标键"
+              : "该元素位置由固件计算，config.txt 里没有坐标键" };
+    support.size = hasRect
+      ? { ok: true }
+      : { ok: false, why: "config.txt 里没有该元素的尺寸键（只有位置键）" };
+    support.font = (el.font && el.font.folder)
+      ? { ok: true }
+      : { ok: false, why: el.kind === "dateSeparator"
+            ? "分隔符由固件绘制，config.txt 里没有它自己的键"
+            : "该元素没有字体文件夹（不是文字/数字串）" };
+    support.scale = support.font.ok
+      ? { ok: true }
+      : { ok: false, why: (el.font ? "该元素没有字体文件夹，字号无法烘进贴图"
+            : el.kind === "progressArc" ? "弧形几何来自 config 的进度弧字段"
+            : "字号靠烘进字形贴图实现；该元素没有字体文件夹") };
+    support.color = (el.kind === "progressArc")
+      ? { ok: false, why: "弧形颜色来自 kcal_progress_arc_color" }
+      : (el.kind === "background")
+        ? { ok: false, why: "背景是贴图，没有文字颜色键" }
+        : (el.kind === "dateSeparator")
+          ? { ok: false, why: "日期分隔符由固件绘制，只能借用月份/日期的颜色键（会连日期数字一起改色）" }
+          : present.length ? { ok: true }
+            : { ok: false, why: "config.txt 里没有该元素的 *_font_color 键" };
+    return support;
+  }
+
   function hexColor(v) {
     if (!v) return null;
     var t = String(v).trim();
@@ -442,22 +489,13 @@
         var st = (input.styleOverrides || {})[el.id] || {};
         var want = hexColor(st.color);
         if (!want) return;
-        if (el.kind === "dateSeparator") {
-          unexportable.push({ elementId: el.id, kind: el.kind, feature: "颜色",
-            why: "日期分隔符由固件绘制，没有自己的 *_font_color 键；它只能借用月份/日期的颜色键，写进去会连日期数字一起改色" });
-          return;
-        }
-        if (el.kind === "background" || el.kind === "progressArc") {
-          unexportable.push({ elementId: el.id, kind: el.kind, feature: "颜色",
-            why: "该元素是贴图/弧形，config.txt 里没有它的文字颜色键" });
+        // 颜色能不能导出：与界面共用 exportSupport（单一口径）
+        var sup = exportSupport(el, scene);
+        if (!sup.color.ok) {
+          unexportable.push({ elementId: el.id, kind: el.kind, feature: "颜色", why: sup.color.why });
           return;
         }
         var keys = (el.colorKeys || []).filter(Boolean);
-        if (!keys.length) {
-          unexportable.push({ elementId: el.id, kind: el.kind, feature: "颜色",
-            why: "该元素在 config.txt 中没有 *_font_color 键" });
-          return;
-        }
         var wrote = 0;
         keys.forEach(function (key) { if (setKey(key, want)) { wrote++; per.colorKeys.push(key); } });
         if (wrote) per.color++;
@@ -1093,6 +1131,7 @@
     deflateRaw: deflateRaw,
     decodeConfig: decodeConfig,
     pairsOfBytes: pairsOfBytes,
-    pairsOfText: pairsOfText
+    pairsOfText: pairsOfText,
+    exportSupport: exportSupport,     // 界面与导出共用同一份"哪些项能写回 config"的判断
   };
 })(typeof window !== "undefined" ? window : this);

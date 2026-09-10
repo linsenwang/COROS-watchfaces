@@ -621,7 +621,12 @@ function effStyle(el){
 }
 function setStyle(id, patch){
   var cur = S.styleOverrides[id] || {};
-  S.styleOverrides[id] = Object.assign({}, cur, patch);
+  var next = Object.assign({}, cur);
+  Object.keys(patch || {}).forEach(function(k){
+    if (STYLE_FIELDS.indexOf(k) < 0) return;      // 旋转/不透明度/字距：没有 config 键，直接不接受
+    if (patch[k] == null) delete next[k]; else next[k] = patch[k];
+  });
+  if (Object.keys(next).length) S.styleOverrides[id] = next; else delete S.styleOverrides[id];
 }
 function isVisible(el){
   var ov = S.visibility[el.id];
@@ -651,10 +656,57 @@ function selectedEls(){
 
 /* ------------------------------------------------------- 能力（可否编辑）--- */
 /* 说明为什么某个操作不可用——任何控件都不能是“静默无效”。 */
+/* 只有能落进 config.txt 的样式字段才允许出现在界面上、才允许被应用：
+ *   color      -> 该元素真实的 *_font_color 键
+ *   fontFamily / scale / fontWeight / fontStyle -> 烘进字形贴图（需要字体文件夹）
+ * 旋转、不透明度、字距没有对应键，界面不再提供、也不再影响预览。
+ * 判断口径只有一处：元素身上有哪些键（posKeys / rectKeys / colorKeys / font）。 */
+var STYLE_FIELDS = ["color", "fontFamily", "scale", "fontWeight", "fontStyle"];
+/**
+ * 一个元素真正**独占**的颜色键：存在，且没有被别的元素借用。
+ * 例如日期分隔符没有自己的 *_font_color 键，只能借用月份/日期的键 —— 写进去会连日期数字
+ * 一起改色，导出器也会拒绝，所以这里不算可用（界面不提供颜色控件）。
+ */
+function elementColorKeys(el){
+  if (!el || !S.scene) return [];
+  var mine = ((el.colorKeys) || []).filter(Boolean);
+  if (!mine.length) return [];
+  var shared = {};
+  S.scene.elements.forEach(function(other){
+    if (other.id === el.id) return;
+    ((other.colorKeys) || []).filter(Boolean).forEach(function(k){ shared[k] = (shared[k] || 0) + 1; });
+  });
+  return mine.filter(function(k){ return S.scene.config.has(k) && !shared[k]; });
+}
+function colorKeysShared(el){
+  if (!el || !S.scene) return [];
+  var mine = ((el.colorKeys) || []).filter(Boolean);
+  var shared = [];
+  S.scene.elements.forEach(function(other){
+    if (other.id === el.id) return;
+    ((other.colorKeys) || []).filter(Boolean).forEach(function(k){ if (mine.indexOf(k) >= 0) shared.push(k); });
+  });
+  return shared.filter(function(k, i, a){ return a.indexOf(k) === i; });
+}
+function canBakeFont(el){ return !!(el && el.font && el.font.folder); }
+/**
+ * 元素能力：直接用导出器同一份判断（CX.exportSupport），避免界面与导出两套口径漂移。
+ * 只有能落进 config 的项才返回 ok；旋转/不透明度/字距不在任何键里，界面根本不提供。
+ */
+function elementSupport(el){
+  if (CX && typeof CX.exportSupport === "function") return CX.exportSupport(el, S.scene);
+  var hasRect = ((el.rectKeys || [])).length > 0, hasPos = ((el.posKeys || [])).length > 0;
+  return {
+    move: (hasRect || hasPos) ? { ok:true } : { ok:false, why:"config.txt 里没有坐标键" },
+    size: hasRect ? { ok:true } : { ok:false, why:"config.txt 里没有尺寸键" },
+    font: (el.font && el.font.folder) ? { ok:true } : { ok:false, why:"没有字体文件夹" },
+    scale: (el.font && el.font.folder) ? { ok:true } : { ok:false, why:"没有字体文件夹" },
+    color: ((el.colorKeys || []).filter(Boolean)).length ? { ok:true } : { ok:false, why:"没有 *_font_color 键" }
+  };
+}
 function caps(el){
   var locked = !!S.locks[el.id];
-  var hasPos = (el.posKeys||[]).length > 0;
-  var hasRect = (el.rectKeys||[]).length > 0;
+  var sup = elementSupport(el);
   var c = {};
   c.move = locked
     ? {ok:false, why:"该元素已锁定（在左栏或「显示」里解锁）"}
@@ -664,26 +716,14 @@ function caps(el){
           : el.kind === "progressArc"
             ? "弧形的圆心与半径来自 config.txt 的进度弧字段，请在那里修改"
             : "该元素位置由固件计算，不可拖动"}
-      : (hasRect || hasPos) ? {ok:true, persist:"config"} : {ok:true, persist:"project"};
-  c.size = locked
-    ? {ok:false, why:"该元素已锁定"}
-    : hasRect ? {ok:true, persist:"config"}
-    : {ok:true, persist:"project",
-       why:"尺寸只保存在工程文件里：config.txt 中没有该元素的尺寸键，导出阶段（2b）需要另行生成贴图"};
-  var scalable = ["timeDigit","autoTime","weekday","dateMonth","dateDay","metric","complication","dateSeparator"];
-  c.scale = scalable.indexOf(el.kind) >= 0
-    ? {ok:true}
-    : {ok:false, why: el.kind==="background" ? "背景始终铺满表盘区域（可用 W/H 调整覆盖范围）"
-        : el.kind==="analog" ? "指针大小由贴图决定；指针角度由时间驱动"
-        : "该元素大小由贴图决定，缩放不会生效"};
-  c.rotate = {ok: el.kind!=="background", why: el.kind==="background" ? "背景旋转无意义" : ""};
-  c.color = {ok: el.kind!=="progressArc", why: el.kind==="progressArc" ? "弧形颜色来自 kcal_progress_arc_color" : ""};
-  c.opacity = {ok:true};
-  c.font = el.font
-    ? {ok:true}
-    : {ok:false, why: el.kind === "dateSeparator"
-        ? "分隔符只支持自定义字符（见下方「分隔符」）"
-        : "该元素不是文字/数字串（没有对应的字体文件夹）"};
+      : sup.move;
+  // 尺寸：只有 rect 类元素能把 W/H 写回 config（只有 _pos 的贴图定位字形没有尺寸键）
+  c.size = locked ? {ok:false, why:"该元素已锁定"} : sup.size;
+  // 字号/字重/斜体：实现方式是烘进字形贴图，没有字体文件夹就没有实现途径
+  // 字号/字体/颜色一律走导出器那份判断（CX.exportSupport），界面与导出单一口径
+  c.scale = sup.scale;
+  c.color = sup.color;
+  c.font = sup.font;
   return c;
 }
 
@@ -947,12 +987,8 @@ function paintSceneInto(ctx, scene, state){
     var st = state.styleOf(el);
     ctx.save();
     if (!vis) ctx.globalAlpha *= state.hiddenAlpha;
-    if (st.opacity != null) ctx.globalAlpha *= clamp(num(st.opacity,1),0,1);
-    var rot = num(st.rotation,0);
-    if (rot) {
-      var b = el.bounds, cx=b.x+b.w/2, cy=b.y+b.h/2;
-      ctx.translate(cx,cy); ctx.rotate(rot*Math.PI/180); ctx.translate(-cx,-cy);
-    }
+    // 预览只应用能落进 config 的效果（颜色/字体/字号…）；旋转与不透明度没有键，
+    // 界面也不再提供 —— 保证「预览显示的就是导出后得到的」。
     // 绝对定位的字形组（时/分/秒的高低位）在放大时要整组重排，和 scene.draw 一致。
     var gshift = state.glyphGroups ? CW.glyphGroupShift(el, state.glyphGroups, state.styleOverrides) : null;
     if (gshift && (gshift.x || gshift.y)) ctx.translate(gshift.x, gshift.y);
@@ -1223,7 +1259,7 @@ function drawOverlay(){
     if (els.length === 1){
       var c = caps(els[0]);
       if (c.size.ok && !S.locks[els[0].id]) drawHandles(ctx, els[0].bounds, z, true);
-      if (c.rotate.ok && !S.locks[els[0].id]) drawRotateHandle(ctx, els[0].bounds, z, num(effStyle(els[0]).rotation,0));
+      // 旋转没有 config 键：界面不提供（预览也不再应用），所以不画旋转手柄
     }
   }
   // 框选
@@ -1466,53 +1502,55 @@ function syncProps(){
   $("#selId").textContent = el.id + "   (" + el.kind + ")   " + el.label;
   wrap.innerHTML = "";
 
-  /* ---- 位置与大小 ---- */
+  /* ---- 位置与大小：只出现能写回 config 的控件 ---- */
   var s1 = ce("div","sect"); s1.appendChild(ce("h3",null,"位置与大小"));
-  var g = ce("div","pair");
-  g.appendChild(numField("X", el.bounds.x, 0.5, function(v){ moveBy(v - el.bounds.x, 0); }, c.move));
-  g.appendChild(numField("Y", el.bounds.y, 0.5, function(v){ moveBy(0, v - el.bounds.y); }, c.move));
-  s1.appendChild(g);
-  var g2 = ce("div","pair");
-  g2.appendChild(numField("W", el.bounds.w, 0.5, function(v){ resizeTo(v, el.bounds.h); }, c.size));
-  g2.appendChild(numField("H", el.bounds.h, 0.5, function(v){ resizeTo(el.bounds.w, v); }, c.size));
-  s1.appendChild(g2);
-  if (!c.move.ok) s1.appendChild(ce("p","hint warn", c.move.why));
-  else if (c.move.persist === "project") s1.appendChild(ce("p","hint","该元素在 config.txt 中没有坐标键；位置/尺寸保存在工程文件里（导出阶段 2b 按固件规则处理）。"));
-  if (c.size.ok && c.size.persist === "project") s1.appendChild(ce("p","hint", c.size.why));
-
+  if (c.move.ok){
+    var g = ce("div","pair");
+    g.appendChild(numField("X", el.bounds.x, 0.5, function(v){ moveBy(v - el.bounds.x, 0); }, c.move));
+    g.appendChild(numField("Y", el.bounds.y, 0.5, function(v){ moveBy(0, v - el.bounds.y); }, c.move));
+    s1.appendChild(g);
+  } else {
+    s1.appendChild(ce("p","hint warn", c.move.why));
+  }
+  if (c.size.ok){
+    var g2 = ce("div","pair");
+    g2.appendChild(numField("W", el.bounds.w, 0.5, function(v){ resizeTo(v, el.bounds.h); }, c.size));
+    g2.appendChild(numField("H", el.bounds.h, 0.5, function(v){ resizeTo(el.bounds.w, v); }, c.size));
+    s1.appendChild(g2);
+  }
   if (c.scale.ok){
     s1.appendChild(slider("缩放", st.scale!=null?st.scale:1, 0.2, 4, 0.01, function(v){ styleAll({scale:v}); }));
-  } else {
-    s1.appendChild(ce("p","hint", "缩放：" + c.scale.why));
+    s1.appendChild(ce("p","hint","「缩放」会烘进字形贴图（格子与 rect/位置一起放大），导出后手表上同样大小。"));
   }
-  if (c.rotate.ok){
-    s1.appendChild(slider("旋转", num(st.rotation,0), -180, 180, 1, function(v){ styleAll({rotation:v||0}); }));
-  } else {
-    s1.appendChild(ce("p","hint", "旋转：" + c.rotate.why));
+  if (c.move.ok || c.size.ok || c.scale.ok){
+    var r = ce("div","row2");
+    var bReset = ce("button","btn sm","重置位置与样式");
+    bReset.onclick = function(){ resetElement(el); };
+    r.appendChild(bReset);
+    s1.appendChild(r);
+    s1.appendChild(ce("p","hint","提示：拖动 X/Y/W/H 的标签文字可以快速微调。"));
   }
-  var r = ce("div","row2");
-  var bReset = ce("button","btn sm","重置位置与样式");
-  bReset.onclick = function(){ resetElement(el); };
-  r.appendChild(bReset);
-  s1.appendChild(r);
-  s1.appendChild(ce("p","hint","提示：拖动 X/Y/W/H 的标签文字可以快速微调。"));
   wrap.appendChild(s1);
 
-  /* ---- 样式 ---- */
+  /* ---- 样式：只出现能落进 config 的项（颜色有 *_font_color 键；字体/字号/字重/斜体靠烘字形） ---- */
   var s2 = ce("div","sect"); s2.appendChild(ce("h3",null,"样式"));
-  s2.appendChild(colorField(st, c));
-  s2.appendChild(slider("不透明度", st.opacity!=null?st.opacity:1, 0, 1, 0.01, function(v){ styleAll({opacity:v}); }));
+  var anyStyle = false;
+  if (c.color.ok){ s2.appendChild(colorField(st, c)); anyStyle = true; }
   if (c.font.ok){
-    s2.appendChild(fontField(st));
-    s2.appendChild(slider("字号/缩放", st.scale!=null?st.scale:1, 0.2, 4, 0.01, function(v){ styleAll({scale:v}); }));
-    s2.appendChild(slider("字距", st.letterSpacing!=null?st.letterSpacing:0, -0.35, 0.25, 0.005, function(v){ styleAll({letterSpacing:v}); }));
-    s2.appendChild(ce("p","hint","「字号/缩放」与上方「位置与大小 · 缩放」是同一个值：贴图与字体一起放大。"));
-  } else if (el.kind === "dateSeparator"){
-    s2.appendChild(sepGlyphField(el));
-  } else {
-    s2.appendChild(ce("p","hint","字体：" + c.font.why));
+    s2.appendChild(fontField(st)); anyStyle = true;
+    if (c.scale.ok) s2.appendChild(slider("字号/缩放", st.scale!=null?st.scale:1, 0.2, 4, 0.01, function(v){ styleAll({scale:v}); }));
   }
-  s2.appendChild(ce("p","hint", colorHint(el)));
+  if (!anyStyle){
+    var whyStyle = [];
+    if (!c.color.ok) whyStyle.push("颜色：" + c.color.why);
+    if (!c.font.ok) whyStyle.push("字体：" + c.font.why);
+    s2.appendChild(ce("p","hint", "该元素没有可写回 config 的样式项 —— 所以这里不提供任何样式控件。"
+      + (whyStyle.length ? " " + whyStyle.join("　") : "")
+      + " 位置与可见性见上/下，左栏可以显示或锁定它。"));
+  } else {
+    if (!c.color.ok) s2.appendChild(ce("p","hint","颜色：" + c.color.why));
+    if (!c.font.ok) s2.appendChild(ce("p","hint","字体：" + c.font.why));
+  }
   wrap.appendChild(s2);
 
   /* ---- 显示 ---- */
@@ -1740,40 +1778,8 @@ function fontAvailable(name){
   _fontCache[name] = ok;
   return ok;
 }
-function sepGlyphField(el){
-  var wrap = ce("div");
-  var d = ce("div","field");
-  d.appendChild(ce("label","fixed","分隔符"));
-  var i = document.createElement("input"); i.type="text"; i.maxLength = 2;
-  i.value = (el.valueSource && el.valueSource.text) || "/";
-  i.addEventListener("change", function(){
-    var v = i.value || "/";
-    pushUndo();
-    el.valueSource.text = v;
-    render();
-  });
-  d.appendChild(i); d.appendChild(ce("span",null,""));
-  wrap.appendChild(d);
-  var d2 = ce("div","field");
-  d2.appendChild(ce("label","fixed","常用"));
-  var holder = ce("div"); holder.style.display = "flex"; holder.style.gap = "6px";
-  [["/","/"],["-","—"],["·","·"],[" ","空格"]].forEach(function(pair){
-    var b = ce("button","btn sm",pair[1]);
-    b.onclick = function(){ pushUndo(); el.valueSource.text = pair[0]; render(); };
-    holder.appendChild(b);
-  });
-  var black = ce("button","btn sm","黑");
-  var white = ce("button","btn sm","白");
-  black.onclick = function(){ pushUndo(); setStyle(el.id,{color:"#000000"}); render(); };
-  white.onclick = function(){ pushUndo(); setStyle(el.id,{color:"#ffffff"}); render(); };
-  holder.appendChild(black); holder.appendChild(white);
-  d2.appendChild(holder); d2.appendChild(ce("span",null,""));
-  wrap.appendChild(d2);
-  wrap.appendChild(ce("p","hint","日期分隔符既不在 config.txt 里，也不在 background.png 里 —— 它由固件绘制，"
-    + "字符与颜色因表盘而异（LOWER DOWN 是黑色的 “/”，LARGE 是白色的中横线）。"
-    + "在深色表盘上请点「白」，否则默认的黑色分隔符会看不见。"));
-  return wrap;
-}
+/* 日期分隔符的字符/黑白控件已移除：分隔符由固件绘制，config.txt 里没有它自己的键，
+   颜色只能借用月份/日期的键（会连日期数字一起改色）—— 按「只暴露能写进 config 的控件」原则不再提供。 */
 /** 分隔符字号要跟着高度走，改字符后重算。 */
 function sizeSeparator(el){
   el.slashInk = el.slashInk || null;
@@ -2935,6 +2941,24 @@ async function handleProjectFiles(files){
   }
 }
 
+/**
+ * 旧工程 JSON 兼容：把无法落进 config 的样式字段（旋转/不透明度/字距）挑出来忽略掉，
+ * 其余字段原样保留。返回 { kept, dropped }。
+ */
+function sanitizeStyleOverrides(overrides){
+  var kept = {}, dropped = [];
+  Object.keys(overrides || {}).forEach(function(id){
+    var src = overrides[id] || {};
+    var dst = {};
+    Object.keys(src).forEach(function(k){
+      if (STYLE_FIELDS.indexOf(k) < 0) { dropped.push(id + "·" + k); return; }
+      if (src[k] == null) return;
+      dst[k] = src[k];
+    });
+    if (Object.keys(dst).length) kept[id] = dst;
+  });
+  return { kept: kept, dropped: dropped };
+}
 async function loadProject(file){
   try {
     var txt = await file.text();
@@ -3325,18 +3349,23 @@ function planCorosLinkImport(proj){
   ["timeStyles","dateStyles","metricStyles"].forEach(function(f){
     var keys = Object.keys(d[f] || {});
     if (!keys.length) return;
-    applied.push(f + "：" + keys.join("、") + " 的 scale/fontFamily/letterSpacing");
+    applied.push(f + "：" + keys.join("、") + " 的 scale/fontFamily" + (f === "layerColors" ? "" : "（字距 letterSpacing 没有 config 键，已忽略）"));
     keys.forEach(function(k){
       var st = d[f][k] || {};
       var bad = ["nativeSize","width","height"].filter(function(x){ return st[x] != null && st[x] !== false; });
       if (bad.length) ignored.push(f + "." + k + "." + bad.join("/") + "：CorosLink 自己的格子尺寸控制，没有 config 键（字号请用缩放或矩形 W/H）");
+      if (st.letterSpacing != null && Math.abs(Number(st.letterSpacing)) > 1e-9) {
+        ignored.push(f + "." + k + ".letterSpacing = " + st.letterSpacing
+          + "：字距在 config.txt 里没有对应键，导出不到手表上，界面也不提供这个控件 —— 已忽略（不再影响预览）");
+      }
     });
   });
   if (Object.keys(d.layerColors || {}).length) applied.push("layerColors：" + Object.keys(d.layerColors).join("、") + " → 对应的 *_font_color 键");
   if (d.artwork && d.artwork.dataUrl) applied.push("artwork：作为「背景图片」导入（可导出 —— 导出时按每棵树的尺寸渲染成 background.png）");
   if (d.backgroundColor) applied.push("backgroundColor " + d.backgroundColor + "：作为「纯色背景」导入（可导出）");
   var op = Object.keys(d.layerOpacities || {}).filter(function(k){ return Math.abs((d.layerOpacities[k]||1) - 1) > 1e-6; });
-  op.forEach(function(k){ previewOnly.push("layerOpacities." + k + " = " + d.layerOpacities[k] + "：不透明度没有 config 键，只能留在预览（会出现在导出对话框的「无法导出」里）"); });
+  op.forEach(function(k){ ignored.push("layerOpacities." + k + " = " + d.layerOpacities[k]
+    + "：不透明度没有 config 键，导出不到手表上，界面也不提供这个控件 —— 已忽略（不再影响预览）"); });
   var vis = Object.keys(d.layerVisibility || {}).filter(function(k){ return d.layerVisibility[k] === false; });
   if (vis.length) applied.push("layerVisibility：隐藏 " + vis.join("、") + "（清空对应 config 键）");
   if (d.tintLabels || d.tintIcons) previewOnly.push("tintLabels/tintIcons：整层重新着色的效果在精灵贴图上只能预览（除非该元素有 *_font_color 键）");
@@ -3530,6 +3559,7 @@ async function applyCorosLinkImport(proj){  var d = proj.design || {};
   S.configByTree[S.tree] = S.scene.configText;
 
   // 5) 样式 / 颜色 / 可见性
+  var impIgnoredStyles = [];
   [["timeStyles","time"],["dateStyles","date"],["metricStyles","metric"]].forEach(function(pair){
     var map = d[pair[0]] || {};
     Object.keys(map).forEach(function(id){
@@ -3540,8 +3570,12 @@ async function applyCorosLinkImport(proj){  var d = proj.design || {};
       var patch = {};
       if (st.scale != null) patch.scale = st.scale;
       if (st.fontFamily) patch.fontFamily = st.fontFamily;
-      if (st.letterSpacing != null) patch.letterSpacing = st.letterSpacing;
       if (st.color) patch.color = st.color;
+      // 字距没有 config 键：不应用、不静默，列进「已忽略」让用户知道
+      if (st.letterSpacing != null && Math.abs(Number(st.letterSpacing)) > 1e-9) {
+        impIgnoredStyles.push(pair[0] + "." + id + ".letterSpacing = " + st.letterSpacing
+          + "：字距在 config.txt 里没有对应键，导出不到手表上，界面也不提供这个控件 —— 已忽略（不再影响预览）");
+      }
       if (!Object.keys(patch).length) return;
       ["high","low"].forEach(function(slot){
         var eid = pair[1] === "time" ? target + "." + slot : target;
@@ -3616,6 +3650,14 @@ async function applyCorosLinkImport(proj){  var d = proj.design || {};
   S.scene.elements.forEach(function(e){ if (idsBeforeMaster.indexOf(e.id) < 0) S.added[S.tree][e.id] = true; });
 
   // 9) 同步到其他分辨率（添加/几何都会按比例重放）
+  if (impIgnoredStyles.length){
+    counts.ignored += impIgnoredStyles.length;
+    counts.styleIgnored = impIgnoredStyles;
+    S.lastImportIgnored = impIgnoredStyles;
+    console.log("[导入] 已忽略的样式字段：" + impIgnoredStyles.join(" | "));
+    toast("有 " + impIgnoredStyles.length + " 项样式无法导出到 config（如字距），已忽略："
+      + impIgnoredStyles.slice(0, 2).join("；"), 7000);
+  }
   if (S.syncAll && S.edits.length) await applyEditsToOtherTrees();
   await ensureScene(S.tree, true);
   render();
@@ -3667,7 +3709,7 @@ function helpHTML(){
    + row2("框选","在空白处按住拖动")
    + row2("移动","拖动元素本体；⌥ 暂时关闭吸附")
    + row2("缩放元素","拖动 8 个方块手柄；⇧ 拖动角手柄保持比例")
-   + row2("旋转","拖动选择框上方的圆形手柄")
+   + row2("为什么没有旋转/不透明度","config.txt 里没有对应字段，导出后手表上不生效 —— 这类控件直接不提供，避免改了却导不出去")
    + row2("微调","方向键 1 px；⇧+方向键 10 px")
    + row2("缩放画布","滚轮（以光标为中心）；或 + / − 键")
    + row2("<kbd>⌘0</kbd>","适应窗口")
@@ -3809,8 +3851,8 @@ async function ensureAllScenes(){
 
 /**
  * 校验口径 = 「可导出子集」：只保留能真正写进 config.txt / 字形贴图的效果。
- * 旋转、不透明度、非 1× 缩放本来就列在「无法导出」里，如果把它们留在对比基准里，
- * IoU 会必然掉下来，反而掩盖真正的回归。排除项会在对话框里写清楚。
+ * 旋转/不透明度/字距没有 config 键、界面也不提供（见 STYLE_FIELDS）；这里仍然过滤一遍是
+ * 为了兼容手改过的工程 JSON。字号缩放现在可导出（烘字形），不再排除。
  */
 function projectExportableOverrides(overrides, keepScale){
   var out = {}, dropped = [];
@@ -3993,11 +4035,15 @@ function renderExportDialog(){
     plan.notes.forEach(function(n){ out.push('<li>' + esc(n) + '</li>'); });
     out.push('<li>日期分隔符（<code>/</code> 或中横线）由固件绘制，既不在 config.txt 也不在 background.png 里：'
       + '导出后它会变回<b>固件默认样式</b>，本次对它的字符/颜色/位置改动都不会体现在手表上。</li>');
+
     out.push('<li>导出包可以直接改名为 <code>.dat</code>，用 CorosLink 的「发送到 COROS」安装。</li>');
     out.push('</ul>');
   }
 
   out.push('<h3>无法导出的内容（按当前设计实时计算）</h3>');
+  out.push('<div class="sub" style="margin-bottom:4px"><b>界面只提供能写回 config 的项</b>：旋转、不透明度、字距都没有对应字段，'
+    + '属性面板里已经不再出现这些控件，预览也不再应用它们 —— 所以「预览显示的就是导出后得到的」。'
+    + '旧工程 JSON 里残留的这些字段会在载入时忽略并提示。</div>');
   if (!plan.unexportable.length) {
     out.push('<div class="sub">没有：当前设计里的每一项改动都能写进 config.txt 或字形贴图。</div>');
   } else {

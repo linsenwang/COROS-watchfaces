@@ -260,12 +260,16 @@ try {
   // scale slider (字号/缩放 is the second range input in 样式)
   const scaleInfo = await page.evaluate(() => {
     const rs = Array.from(document.querySelectorAll('#propsWrap input[type=range]'));
-    const r = rs[rs.length - 1];   // 字距 is last, 字号/缩放 before it
-    const target = rs[rs.length - 2] || rs[rs.length - 1];
+    // 字距与不透明度控件已按「只暴露能写进 config 的项」移除；样式区只剩 字号/缩放
+    const target = rs[rs.length - 1];
     target.value = "1.6";
     target.dispatchEvent(new Event("input", { bubbles: true }));
-    return { count: rs.length, used: target.value };
+    return { count: rs.length, used: target.value,
+             labels: Array.from(document.querySelectorAll("#propsWrap .field label")).map((l) => l.textContent),
+             hasTracking: Array.from(document.querySelectorAll("#propsWrap *")).some((n) => /字距|不透明度|旋转/.test(n.textContent || "")) };
   });
+  check("旋转/不透明度/字距控件已从属性面板移除（没有 config 键的项不出现）",
+    !scaleInfo.hasTracking, `ranges=${scaleInfo.count} labels=${JSON.stringify(scaleInfo.labels)}`);
   await new Promise((r) => setTimeout(r, 250));
   const afterScale = await canvasHash();
   const st2 = await page.evaluate(() => window.CorosFaceStudio.state.styleOverrides["autoTime"]);
@@ -303,7 +307,7 @@ try {
     rows.find((r) => r.dataset.id === "autoTime").querySelector('[data-act="vis"]').click();
   });
 
-  /* ============ 8b. 缩放不应把字形挤在一起（回归：1.6× 时字距也要放大） ============ */
+  /* ============ 8b. 缩放 1.6× 时整段字形一起放大（不能只放大不重排） ============ */
   const scaleInk = await page.evaluate(() => {
     const S = window.CorosFaceStudio;
     S.setBounds("autoTime", { x: 60, y: 100, w: 100, h: 40 });
@@ -333,7 +337,7 @@ try {
     S.render();
     return { ink1, ink16, ratio: ink16 / ink1 };
   });
-  check("缩放 1.6 时整段字距一起放大（不是把字形挤在一起）",
+  check("缩放 1.6 时整段字距一起放大（整段按组重排，不是把字形挤在一起）",
         scaleInk.ratio > 1.45 && scaleInk.ratio < 1.75,
         `ink ${scaleInk.ink1.toFixed(1)} -> ${scaleInk.ink16.toFixed(1)} 表盘px，比值 ${scaleInk.ratio.toFixed(2)}`);
 
@@ -394,8 +398,10 @@ try {
   await page.evaluate(() => window.CorosFaceStudio.select(["background"]));
   const bgPanel = await page.$eval("#propsWrap", (n) => n.textContent);
   check("背景不可拖动并在面板说明原因", /背景始终铺满表盘区域/.test(bgPanel), bgPanel.slice(0, 70));
-  const bgDisabled = await page.$$eval("#propsWrap input[type=number]", (ns) => ns.map((n) => n.disabled));
-  check("不可移动时 X/Y 输入被禁用并带 tooltip", bgDisabled[0] === true && bgDisabled[1] === true, JSON.stringify(bgDisabled));
+  // 新口径：改不动的控件直接不出现（不是禁用），面板给原因
+  const bgInputs = await page.$$eval("#propsWrap input[type=number]", (ns) => ns.map((n) => n.value));
+  check("不可移动的元素：X/Y 控件直接不出现（改不动的旋钮不显示），面板说明原因",
+    bgInputs.length === 0, JSON.stringify(bgInputs));
   const iconEl = await page.evaluate(() => {
     const S = window.CorosFaceStudio;
     const el = S.getScene().elements.find((e) => e.kind === "stateIcon" || e.kind === "icon");
@@ -403,7 +409,9 @@ try {
     return el ? el.id : null;
   });
   const iconPanel = await page.$eval("#propsWrap", (n) => n.textContent);
-  check("无尺寸键的元素说明尺寸只存在工程里", !iconEl || /尺寸只保存在工程文件里/.test(iconPanel), iconPanel.slice(0, 80));
+  // 只有 _pos 的贴图元素没有尺寸键 → W/H 控件不出现（不是禁用）
+  const iconInputs = await page.$$eval("#propsWrap input[type=number]", (ns) => ns.map((n) => n.value));
+  check("无尺寸键的元素：W/H 控件不出现，只留 X/Y", !iconEl || iconInputs.length <= 2, `${iconEl} ${JSON.stringify(iconInputs)}`);
   await page.evaluate(() => window.CorosFaceStudio.select([]));
 
   /* ============ 10b. 光标提示 / ⌘0 / 一次拖动=一步撤销 / 锁定 / 加选 ============ */
@@ -593,42 +601,20 @@ try {
     return { text: el.valueSource.text, before: S.elementBounds("dateSeparator") };
   });
   if (sep) {
-    const changed = await page.evaluate(() => {
-      const i = Array.from(document.querySelectorAll("#propsWrap input[type=text]")).find((n) => n.value === "/" || n.maxLength === 2);
-      if (!i) return null;
-      i.value = "-";
-      i.dispatchEvent(new Event("change", { bubbles: true }));
-      return window.CorosFaceStudio.getScene().element("dateSeparator").valueSource.text;
-    });
-    check("日期分隔符字符可编辑（LARGE 用中横线）", changed === "-", `"${sep.text}" -> "${changed}"`);
-    const sepControls = await page.evaluate(() => {
+    // 分隔符的字符/黑白控件已移除（由固件绘制、没有自己的 config 键）
+    const sepPanel = await page.evaluate(() => {
+      const S = window.CorosFaceStudio;
+      S.select(["dateSeparator"]);
+      const text = document.getElementById("propsWrap").textContent;
       const btns = Array.from(document.querySelectorAll("#propsWrap button")).map((b) => b.textContent);
-      return { btns: btns.filter((t) => ["/", "—", "·", "空格", "黑", "白"].indexOf(t) >= 0) };
+      return { text: text, btns: btns.filter((t) => ["/", "—", "·", "空格", "黑", "白"].indexOf(t) >= 0),
+               hasChar: !!Array.from(document.querySelectorAll("#propsWrap input[type=text]")).find((n) => n.maxLength === 2 || n.value === "/"),
+               hasOpacity: /不透明度/.test(text), hasRotation: /旋转/.test(text), hasTracking: /字距/.test(text) };
     });
-    check("分隔符提供 字符/黑白 快捷按钮", sepControls.btns.length >= 6, sepControls.btns.join(" "));
-    const sepWhite = await page.evaluate(() => {
-      const b = Array.from(document.querySelectorAll("#propsWrap button")).find((x) => x.textContent === "白");
-      b.click();
-      return window.CorosFaceStudio.state.styleOverrides["dateSeparator"];
-    });
-    check("「白」按钮把分隔符设为白色（深色表盘可见）", sepWhite && sepWhite.color === "#ffffff", JSON.stringify(sepWhite));
-    await new Promise((r) => setTimeout(r, 250));
-    const sepInk = await page.evaluate(() => {
-      const sc = window.CorosFaceStudio.getScene();
-      const el = sc.element("dateSeparator");
-      const b = el.bounds;
-      const z = window.CorosFaceStudio.state.zoom;
-      const dpr = window.devicePixelRatio || 1;
-      const c = document.getElementById("face").getContext("2d");
-      const d = c.getImageData(Math.round(b.x * z * dpr), Math.round(b.y * z * dpr),
-                               Math.max(1, Math.round(b.w * z * dpr)), Math.max(1, Math.round(b.h * z * dpr))).data;
-      let bright = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i + 1] > 200) bright++;
-      return bright;
-    });
-    check("白色分隔符在深色表盘上真的画出来了", sepInk > 20, `亮像素=${sepInk}`);
-    await page.screenshot({ path: path.join(OUT, "11-large-separator-white.png") });
-  } else {
-    check("日期分隔符元素存在", false, "LARGE 没有 dateSeparator 元素");
+    check("日期分隔符：字符/黑白控件已移除，面板给出原因（由固件绘制，没有自己的键）",
+      sepPanel.btns.length === 0 && !sepPanel.hasChar && !sepPanel.hasOpacity && !sepPanel.hasRotation && !sepPanel.hasTracking
+        && /固件绘制|没有自己的键/.test(sepPanel.text),
+      sepPanel.btns.join(" ") + " | " + sepPanel.text.replace(/\s+/g, " ").slice(0, 120));
   }
 
   /* ============ 14. save / load project round-trip ============ */

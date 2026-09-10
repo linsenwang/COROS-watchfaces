@@ -281,7 +281,7 @@ try {
       && !plan.ignored.some((i) => /artwork（800×800 黑色圆）/.test(i)),
     plan.applied.filter((a) => /artwork|纯色背景/.test(a)).join(" | "));
   check("被忽略字段带着具名原因（effects/strokes/静态分隔符/贴图覆盖/格子尺寸…）",
-    missing.length === 0, missing.length ? "缺：" + missing.join(", ") : `${plan.ignored.length} 条`);
+    missing.length === 0, missing.length ? "缺：" + missing.join(", ") : `${plan.ignored.length} 条（含 4 条字距）`);
   check("layerOpacities / tintLabels / tintIcons 为空 → 无「只能预览」项（dialog 显示「（无）」）",
     plan.previewOnly.length === 0 && /只能作为预览[^]{0,40}（无）/.test(plan.dialogText),
     JSON.stringify(plan.previewOnly));
@@ -337,6 +337,7 @@ try {
       dateSepEdits: S.edits.filter(function(e){ return e.elementId === "dateSeparator"; })
         .map(function(e){ return { dx: +(e.after.x - e.before.x).toFixed(2), dy: +(e.after.y - e.before.y).toFixed(2) }; }),
       editsByKind: S.edits.reduce(function(acc, e){ acc[e.kind] = (acc[e.kind] || 0) + 1; return acc; }, {}),
+      styleIgnored: S.lastImportIgnored || null,
       cfg: {
         batteryRect: cfg.get("battery_level_rect"), batteryFont: cfg.get("battery_level_font"),
         kcalRect: cfg.get("kcal_rect"), kcalFont: cfg.get("kcal_font"),
@@ -431,24 +432,27 @@ try {
       && after.minuteHigh && after.minuteHigh.x > after.hourHigh.x,
     `hour ${JSON.stringify(after.hourHigh)}（期望 ${foldX + OFF_H.dx},${foldY + OFF_H.dy}）`
     + ` minute ${JSON.stringify(after.minuteHigh)}`);
-  check("每个元素只按命中的第一个分组移动一次（日期分隔符借用月份/日期矩形，不能移动两次）",
-    after.dateSepEdits.length === 1
-      && after.dateSepEdits[0].dx === DESIGN.layoutOffsets.dateMonth.dx
-      && after.dateSepEdits[0].dy === DESIGN.layoutOffsets.dateMonth.dy,
-    `dateSeparator 的几何编辑 ${JSON.stringify(after.dateSepEdits)}（只应有 1 条，dx=${DESIGN.layoutOffsets.dateMonth.dx} dy=${DESIGN.layoutOffsets.dateMonth.dy}）`);
+  // 日期分隔符由固件绘制、没有自己的坐标键 → 现在连 layoutOffsets 也不再移动它
+  // （预览与导出因此永远一致；面板也不提供它的位置控件）
+  check("日期分隔符没有坐标键 → layoutOffsets 不再移动它（预览与导出一致）",
+    after.dateSepEdits.length === 0,
+    `dateSeparator 的几何编辑 ${JSON.stringify(after.dateSepEdits)}（应为空）`);
 
   const st = after.styles;
-  check("timeStyles 写入 scale/fontFamily/letterSpacing（hours/minutes 四个数字）",
+  check("timeStyles 只写入能导出的 scale/fontFamily（字距没有 config 键，不再应用）",
     ["timeDigit:hours.high", "timeDigit:hours.low", "timeDigit:minutes.high", "timeDigit:minutes.low"]
-      .every((id) => st[id] && st[id].scale === 2 && st[id].fontFamily === "Sarasa Mono SC" && Math.abs(st[id].letterSpacing + 0.15) < 1e-9),
+      .every((id) => st[id] && st[id].scale === 2 && st[id].fontFamily === "Sarasa Mono SC" && st[id].letterSpacing === undefined),
     JSON.stringify(st["timeDigit:hours.high"] || null));
   check("metricStyles 写入 scale 1.3（电量/卡路里）",
     st["metric:battery"] && st["metric:battery"].scale === 1.3 && st["metric:calories"] && st["metric:calories"].scale === 1.3,
     `battery ${JSON.stringify(st["metric:battery"])} calories ${JSON.stringify(st["metric:calories"])}`);
-  check("dateStyles 写入 weekday/dateMonth/dateDay 的字体与字距",
-    ["weekday", "dateMonth", "dateDay"].every((id) => st[id] && st[id].fontFamily === "Sarasa Mono SC")
-      && Math.abs(st.dateMonth.letterSpacing + 0.15) < 1e-9,
+  check("dateStyles 只写入能导出的 scale/fontFamily（字距同样不应用）",
+    ["weekday", "dateMonth", "dateDay"].every((id) => st[id] && st[id].fontFamily === "Sarasa Mono SC" && st[id].letterSpacing === undefined),
     JSON.stringify(st.weekday || null));
+  const lsIgnored = plan.ignored.filter((x) => /letterSpacing/.test(x));
+  check("工程里的 letterSpacing 进了导入汇总的「已忽略」（弹窗里就能看到，不是静默应用）",
+    lsIgnored.length >= 4 && lsIgnored.every((x) => /没有对应键|没有 config 键/.test(x)) && (after.styleIgnored || []).length >= 4,
+    `弹窗忽略 ${lsIgnored.length} 条 + 落地时忽略 ${(after.styleIgnored || []).length} 条：` + lsIgnored.slice(0, 2).join(" | ").slice(0, 160));
   check("layerVisibility（seconds/complication=false）落成隐藏（seconds 是带前缀的 id，不能漏）",
     after.visSeconds === false && after.visSecondsLow === false && after.visComp === false,
     `seconds.high=${after.visSeconds} seconds.low=${after.visSecondsLow} complication=${after.visComp}；共 ${after.visibilityList.length} 项：${after.visibilityList.join(", ")}`);
@@ -497,8 +501,9 @@ try {
   console.log("      每对：" + glyphs.pairs.map((p) => `${p.part} 格子间距 ${p.cellGap}px 墨迹间距 ${p.inkGap}px 组心 ${p.center}（放大前 ${p.unscaled}）`).join("  |  "));
   check("scale 放大后时/分两组的高低位格子不再互相压（每对首尾相接）",
     glyphs.pairs.every((p) => p.cellGap >= -0.5), JSON.stringify(glyphs.pairs.map((p) => [p.part, p.cellGap])));
-  check("每对两个数字的墨迹之间有空白（放大后仍然读得出来）",
-    glyphs.pairs.every((p) => p.inkGap != null && p.inkGap >= 5), JSON.stringify(glyphs.pairs.map((p) => [p.part, p.inkGap])));
+  // 字距（letterSpacing）已从界面移除、不再应用，所以间距比上一版小；这一条只要求"仍然分得开"
+  check("每对两个数字的墨迹之间仍有空白（放大后仍然读得出来）",
+    glyphs.pairs.every((p) => p.inkGap != null && p.inkGap >= 3), JSON.stringify(glyphs.pairs.map((p) => [p.part, p.inkGap])));
   check("放大是围绕该组原本的中心（组心不动）",
     glyphs.pairs.every((p) => Math.abs(p.center - p.unscaled) <= 0.5),
     JSON.stringify(glyphs.pairs.map((p) => [p.part, p.center, p.unscaled])));
@@ -802,8 +807,8 @@ try {
     JSON.stringify({ zip: bundle.zip, name: bundle.name, template: bundle.template }));
   check("提示写明这是 CorosLink 工程包，并直接进入导入弹窗",
     /工程包/.test(bundle.toast) && bundle.dialogOn, bundle.toast);
-  check("工程包路径的导入计划与多选路径一致（11 项写入 / 17 项忽略：含 artwork 与 backgroundColor 变成可导出的背景）",
-    bundle.applied === 11 && bundle.ignored === 17, `${bundle.applied}/${bundle.ignored}`);
+  check("工程包路径的导入计划与多选路径一致（11 项写入 / 21 项忽略：含 artwork/backgroundColor 变成可导出的背景、字距被忽略）",
+    bundle.applied === 11 && bundle.ignored === 21, `${bundle.applied}/${bundle.ignored}`);
   await shot("2c-bundle-dialog.png");
 
   await page.evaluate((t) => { const S = window.CorosFaceStudio.state; S.live = false; S.time = Object.assign({}, t); window.CorosFaceStudio.render(); }, FREEZE);

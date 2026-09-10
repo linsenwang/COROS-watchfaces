@@ -203,21 +203,26 @@ async function runCase(page, name) {
   //     show up in the dialog's 「无法导出」 list (computed, not static).
   const notExportable = await page.evaluate(() => {
     const S = window.CorosFaceStudio;
+    // 没有独立 *_font_color 键的元素（图标）：颜色控件根本不出现在面板里
     S.select(["complicationIcon"]);
-    const pick = document.querySelector('#propsWrap input[type=color]');
-    pick.value = "#00ff00";
-    pick.dispatchEvent(new Event("input", { bubbles: true }));
+    const iconHasColor = !!document.querySelector("#propsWrap input[type=color]");
+    const iconText = document.getElementById("propsWrap").textContent.replace(/\s+/g, " ");
+    // 旋转/不透明度/字距：没有 config 键 → 面板里不再出现任何这类控件
     S.select(["dateDay"]);
-    const rs = Array.from(document.querySelectorAll("#propsWrap input[type=range]"));
-    // 位置与大小 的旋转 slider 是第 2 个 range；不透明度是第 3 个
-    const rot = rs[1], op = rs[2];
-    rot.value = "12"; rot.dispatchEvent(new Event("input", { bubbles: true }));
-    op.value = "0.5"; op.dispatchEvent(new Event("input", { bubbles: true }));
-    return S.state.styleOverrides["dateDay"];
+    const labels = Array.from(document.querySelectorAll("#propsWrap .field label")).map((l) => l.textContent);
+    const text = document.getElementById("propsWrap").textContent;
+    const ranges = Array.from(document.querySelectorAll("#propsWrap input[type=range]")).length;
+    return { iconHasColor: iconHasColor, iconText: iconText.slice(0, 140),
+             labels: labels, hasRotation: /旋转/.test(text), hasOpacity: /不透明度/.test(text),
+             hasTracking: /字距/.test(text), ranges: ranges, styles: S.state.styleOverrides["dateDay"] || null };
   });
-  check("日期元素设置旋转 12° 与不透明度 0.5",
-    notExportable && Number(notExportable.rotation) === 12 && Math.abs(notExportable.opacity - 0.5) < 0.01,
-    JSON.stringify(notExportable));
+  check("没有独立颜色键的元素：颜色控件不出现（不是灰掉），面板说明原因",
+    !notExportable.iconHasColor && /_font_color/.test(notExportable.iconText), notExportable.iconText);
+  check("旋转/不透明度/字距控件已从属性面板移除（没有 config 键的项不出现）",
+    !notExportable.hasRotation && !notExportable.hasOpacity && !notExportable.hasTracking
+      && notExportable.styles && notExportable.styles.color === "#ff2d55"
+      && notExportable.styles.rotation === undefined && notExportable.styles.opacity === undefined,
+    `ranges=${notExportable.ranges} labels=${JSON.stringify(notExportable.labels)} styles=${JSON.stringify(notExportable.styles)}`);
 
   await new Promise((r) => setTimeout(r, 400));
   const midShot = path.join(SHOTS, `2b-${name}-edited.png`);
@@ -247,14 +252,14 @@ async function runCase(page, name) {
   await page.screenshot({ path: shotDialog });
   check("导出对话框给出逐树改动摘要",
     dialog.trees.length > 0 && dialog.trees.every((t) => t.keys >= 0), JSON.stringify(dialog.trees.map((t) => t.dir + ":" + t.keys)));
-  check("导出对话框列出「无法导出」内容（实时计算）",
-    /无法导出的内容/.test(dialog.text) && dialog.unexportable.length >= 3,
+  check("导出对话框给出「无法导出」区块（实时计算；界面移除旋转/不透明度后，没东西可列时对话框会明说“没有”）",
+    /无法导出的内容/.test(dialog.text)
+      && (dialog.unexportable.length >= 1 || /没有：当前设计里的每一项改动都能写进/.test(dialog.text)),
     dialog.unexportable.slice(0, 6).join(" | "));
-  check("旋转 / 不透明度 / 无键颜色 都被列为无法导出",
-    dialog.unexportable.some((u) => /旋转 12/.test(u))
-      && dialog.unexportable.some((u) => /不透明度 0\.5/.test(u))
-      && dialog.unexportable.some((u) => /complicationIcon/.test(u) && /颜色/.test(u)),
-    dialog.unexportable.filter((u) => /旋转|不透明度|颜色/.test(u)).join(" | "));
+  check("「无法导出」不再逐元素列旋转/不透明度（界面已不提供），改用一行总述",
+    !dialog.unexportable.some((u) => /旋转/.test(u)) && !dialog.unexportable.some((u) => /不透明度/.test(u))
+      && /界面只提供能写回 config 的项/.test(dialog.text),
+    dialog.unexportable.filter((u) => /旋转|不透明度/.test(u)).join(" | ") || "(逐元素里已经没有了)");
   if (name === "lower") {
     check("根 config.txt 被识别为 240 树的别名", dialog.alias === "watchface_240x240",
       `${dialog.alias} ratio=${dialog.aliasRatio}`);
