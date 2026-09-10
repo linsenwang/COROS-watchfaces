@@ -641,6 +641,194 @@ try {
     fs.writeFileSync(path.join(OUT, "coroslink-check.txt"), shown.join("\n"));
   }
 
+  /* ---- 9. 校验失败：必须点名正确的判据 + 诊断包可诊断 ---------------- */
+  console.log("\n=== 校验失败的结论文案、诊断包与阈值同源 ===");
+  {
+    const faceZip = path.join(ROOT, "LOWER DOWN-1e23bb3a.zip");
+    await page.$eval("#fileInput", (n) => { n.value = ""; });
+    await (await page.$("#fileInput")).uploadFile(faceZip);
+    await page.waitForFunction(() => !!window.CorosFaceStudio.state.scene, { timeout: 120000 });
+    await new Promise((r) => setTimeout(r, 400));
+    // 用户那一类失败都发生在「有设计背景」的时候：没有背景时逐像素那条按口径不参与判定
+    // （IoU 是 alpha 掩码，看不见颜色）。所以这里也带上一个纯色背景，与他的场景一致。
+    await page.evaluate(() => {
+      const S = window.CorosFaceStudio.state;
+      S.bg = Object.assign({}, S.bg, { mode: "color", color: "#103050" });
+      window.CorosFaceStudio.render();
+    });
+    await page.evaluate(() => window.CorosFaceStudio.openExportDialog());
+    await page.waitForFunction(() => !!document.getElementById("exRun"), { timeout: 120000 });
+    await new Promise((r) => setTimeout(r, 300));
+    await page.evaluate(() => document.getElementById("exRun").click());
+    await page.waitForFunction(() => {
+      const c = window.CorosFaceStudio.state.exportCtx;
+      return !!(c && c.verify) && !c.busy;
+    }, { timeout: 300000 });
+    const base0 = await page.evaluate(() => {
+      const v = window.CorosFaceStudio.state.exportCtx.verify;
+      return { ok: v.ok, gate: v.gate, trees: v.trees.map((t) => ({ dir: t.dir, iou: t.iou, match8: t.match8 })) };
+    });
+    check("对照（不动手脚）：四棵树逐像素 ≥ 99.5% 且校验通过",
+      base0.ok && base0.trees.every((t) => t.match8 >= 0.995),
+      `gate=${JSON.stringify(base0.gate)} ` + base0.trees.map((t) => t.dir.replace("watchface_", "") + "=" + (t.match8 * 100).toFixed(2) + "%").join(" "));
+
+    /* A. 纯颜色差异（只改基准画布的 RGB、不动 alpha）—— 用户撞到的那一类：
+          IoU 仍然 1.0000，但逐像素很低。结论必须点名"逐像素一致率"，不能再说 IoU。 */
+    const A = await page.evaluate(async () => {
+      const c = window.CorosFaceStudio.state.exportCtx;
+      Object.keys(c.input.beforeCanvases).forEach((dir) => {
+        const cv = c.input.beforeCanvases[dir];
+        const ctx = cv.getContext("2d", { willReadFrequently: true });
+        const d = ctx.getImageData(0, 0, cv.width, cv.height);
+        // 只改上半张画布的 RGB、不动 alpha：约一半像素逐像素不同、IoU 仍然 1.0000
+        const half = Math.floor(d.height / 2);
+        for (let y = 0; y < half; y++) {
+          for (let x = 0; x < d.width; x++) {
+            const p = (y * d.width + x) * 4;
+            if (d.data[p + 3] > 0) { d.data[p] = 0; d.data[p + 1] = 0; d.data[p + 2] = 255; }
+          }
+        }
+        ctx.putImageData(d, 0, 0);
+      });
+      const v = await window.CorosFaceStudio.reverifyExport();
+      return { ok: v.ok, summary: v.summary, failed: (v.failedCriteria || []).map((f) => f.key),
+               trees: v.trees.map((t) => ({ dir: t.dir, iou: t.iou, match8: t.match8, pass: t.pass,
+                 failed: t.failedKeys, verdict: t.verdict, diff: t.diffStats })) };
+    });
+    check("颜色差异：IoU 仍是 1.0000、逐像素掉下来，结论点名「逐像素」且不再提 IoU < 0.97",
+      !A.ok && A.failed.join() === "match8"
+      && A.trees.every((t) => t.iou === 1 && t.match8 < 0.995)
+      && /逐像素/.test(A.summary) && !/IoU\s*<?\s*0\.97/.test(A.summary)
+      && A.trees.every((t) => /逐像素/.test(t.verdict) && !/掩码 IoU [^（]*</.test(t.verdict)),
+      A.summary.slice(0, 160) + " | " + JSON.stringify(A.trees.map((t) => [t.dir.replace("watchface_", ""), t.iou, +t.match8.toFixed(4)])));
+    check("颜色差异的差异图是「绿」的（R=形状差异、G=颜色差异）",
+      A.trees.every((t) => t.diff && t.diff.maxColorDelta > 200 && t.diff.maxAlphaDelta === 0),
+      A.trees.map((t) => t.dir.replace("watchface_", "") + " 色差" + (t.diff ? t.diff.maxColorDelta : "?")
+        + "/形差" + (t.diff ? t.diff.maxAlphaDelta : "?")).join(" "));
+
+    /* 诊断包：逐条核对文件、并用图像库核对差异图确实反映差异 */
+    const diag = await page.evaluate(async () => {
+      const d = await window.CorosFaceStudio.buildVerifyDiagnostics();
+      let bin = ""; const u8 = new Uint8Array(d.bytes);
+      for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+      return { fileName: d.fileName, files: d.files, b64: btoa(bin) };
+    });
+    const diagPath = path.join(OUT, "verify-diag-A.zip");
+    fs.writeFileSync(diagPath, Buffer.from(diag.b64, "base64"));
+    const listed = unzip(["-Z1", diagPath]).trim().split("\n").map((s) => s.trim()).filter(Boolean);
+    const want = ["README.txt", "design.json", "plan.json", "env.json"];
+    const dirsA = ["watchface_240x240", "watchface_260x260", "watchface_280x280", "watchface_800x800"];
+    const perTree = [];
+    dirsA.forEach((d) => ["before.png", "after.png", "diff.png", "meta.json"].forEach((f) => perTree.push(`verify/${d}/${f}`)));
+    const missing = want.concat(perTree).filter((f) => listed.indexOf(f) < 0);
+    check("诊断包内容齐全（每棵树 before/after/diff/meta + 设计/方案/环境/README）",
+      missing.length === 0 && listed.some((f) => /^product\/.+\.zip$/.test(f)), missing.length ? "缺：" + missing.join(", ") : listed.length + " 个条目");
+    check("诊断包 unzip -t 无错误", /No errors detected/.test(unzip(["-t", diagPath])), "");
+    const meta = JSON.parse(unzip(["-p", diagPath, "verify/watchface_800x800/meta.json"]));
+    const env = JSON.parse(unzip(["-p", diagPath, "env.json"]));
+    const planJ = JSON.parse(unzip(["-p", diagPath, "plan.json"]));
+    check("诊断包里的数字与界面一致（meta.verdict / env.verdict.summary / 判据阈值）",
+      meta.failedKeys.join() === "match8" && meta.iou === 1 && /逐像素/.test(meta.verdict)
+      && env.verdict.summary === A.summary && env.verdict.gate.match8 === base0.gate.match8
+      && env.exportVerifySize === 0 && Array.isArray(env.fonts.available) && env.bg && env.verifyCanvasSizes,
+      `meta.failed=${meta.failedKeys} env.gate=${JSON.stringify(env.verdict.gate)} exportVerifySize=${env.exportVerifySize}`);
+    check("诊断包里有导出方案与产出的包",
+      Array.isArray(planJ.patched) && planJ.patched.length === 4 && listed.some((f) => /^product\/LOWER/.test(f)),
+      "plan.patched=" + planJ.patched.length + " 树");
+    // 差异图像素核对：颜色差异必须是"绿"的（R≈0、G 高），且和 meta 里的统计对得上
+    const px = await page.evaluate(async (b64) => {
+      const bin = atob(b64); const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const blob = new Blob([u8], { type: "image/png" });
+      const img = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = URL.createObjectURL(blob); });
+      const cv = document.createElement("canvas"); cv.width = img.width; cv.height = img.height;
+      const ctx = cv.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0);
+      const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+      let maxR = 0, maxG = 0, litG = 0, lit = 0;
+      for (let p = 0; p < d.length; p += 4) {
+        if (d[p] > maxR) maxR = d[p];
+        if (d[p + 1] > maxG) maxG = d[p + 1];
+        if (d[p] > 8 || d[p + 1] > 8) lit++;
+        if (d[p + 1] > 8) litG++;
+      }
+      return { w: cv.width, h: cv.height, maxR, maxG, lit, litG, total: cv.width * cv.height, alpha: d[3] };
+    }, execFileSync("/usr/bin/unzip", ["-p", diagPath, "verify/watchface_800x800/diff.png"],
+        { maxBuffer: 64 * 1024 * 1024 }).toString("base64"));
+    check("差异图确实是差异图（有内容的像素 = 颜色差异、形状通道为 0，尺寸与树一致）",
+      px.w === 800 && px.h === 800 && px.alpha === 255 && px.maxG > 200 && px.maxR === 0
+      && px.litG > 0 && px.lit === px.litG,
+      JSON.stringify(px));
+    check("差异图上的非零像素数与 meta.diffStats.pixelsOver8 对得上（同一份数据）",
+      Math.abs(px.lit - meta.diffStats.pixelsOver8) <= 2,
+      `图上 ${px.lit} vs meta ${meta.diffStats.pixelsOver8}`);
+
+    /* B. 形状差异：往基准画布上盖一块不透明色块 → IoU 那条必须栽，结论点名 IoU */
+    const B = await page.evaluate(async () => {
+      const c = window.CorosFaceStudio.state.exportCtx;
+      Object.keys(c.input.beforeCanvases).forEach((dir) => {
+        const cv = c.input.beforeCanvases[dir];
+        const ctx = cv.getContext("2d", { willReadFrequently: true });
+        // 抹掉一块 alpha：有设计背景时基准是全不透明，涂色只改颜色（IoU 不动），
+        // 只有真的少了一块墨，alpha 掩码才会差 → IoU 那条才会栽。
+        ctx.clearRect(Math.round(cv.width * 0.2), Math.round(cv.height * 0.2),
+                      Math.round(cv.width * 0.6), Math.round(cv.height * 0.6));
+      });
+      const v = await window.CorosFaceStudio.reverifyExport();
+      return { ok: v.ok, summary: v.summary, failed: (v.failedCriteria || []).map((f) => f.key),
+               trees: v.trees.map((t) => ({ dir: t.dir, iou: t.iou, match8: t.match8,
+                 failed: t.failedKeys, verdict: t.verdict, diff: t.diffStats })) };
+    });
+    check("形状差异：结论点名「掩码 IoU」并带数字与阈值（多判据时把两条都说清楚）",
+      !B.ok && B.failed.indexOf("iou") >= 0 && B.trees.every((t) => t.iou < 0.9)
+      && /掩码 IoU/.test(B.summary) && /97\.00%/.test(B.summary) && /逐像素/.test(B.summary)
+      && B.trees.every((t) => /掩码 IoU/.test(t.verdict)),
+      B.summary.slice(0, 170));
+
+    /* 结论文案与判据同源：改阈值，文案里的阈值与判定必须同步变 */
+    // 先把基准重做干净（B 抹掉了一块，IoU 也在栽），再按 A 的方式造一个"纯颜色差异"：
+    // 这样阈值一动，判定就会在通过/未通过之间翻转，文案里的阈值也必须跟着变。
+    await page.evaluate(() => window.CorosFaceStudio.openExportDialog());
+    await page.waitForFunction(() => !!document.getElementById("exRun"), { timeout: 120000 });
+    await new Promise((r) => setTimeout(r, 300));
+    await page.evaluate(() => document.getElementById("exRun").click());
+    await page.waitForFunction(() => {
+      const c = window.CorosFaceStudio.state.exportCtx;
+      return !!(c && c.verify) && !c.busy;
+    }, { timeout: 300000 });
+    const thr = await page.evaluate(async () => {
+      const c = window.CorosFaceStudio.state.exportCtx;
+      Object.keys(c.input.beforeCanvases).forEach((dir) => {
+        const cv = c.input.beforeCanvases[dir];
+        const ctx = cv.getContext("2d", { willReadFrequently: true });
+        const d = ctx.getImageData(0, 0, cv.width, cv.height);
+        const half = Math.floor(d.height / 2);
+        for (let y = 0; y < half; y++) {
+          for (let x = 0; x < d.width; x++) {
+            const p = (y * d.width + x) * 4;
+            if (d.data[p + 3] > 0) { d.data[p] = 0; d.data[p + 1] = 0; d.data[p + 2] = 255; }
+          }
+        }
+        ctx.putImageData(d, 0, 0);
+      });
+      await window.CorosFaceStudio.reverifyExport();            // 造好差异（IoU 1.0、逐像素 ~50%）
+      const G = window.CorosFaceExporter.VERIFY_GATE;
+      const old = G.match8;
+      G.match8 = 0.05;
+      const low = await window.CorosFaceStudio.reverifyExport();
+      const outLow = { ok: low.ok, summary: low.summary, gate: low.gate };
+      G.match8 = old;
+      const back = await window.CorosFaceStudio.reverifyExport();
+      return { low: outLow, restored: { ok: back.ok, summary: back.summary }, old };
+    });
+    check("阈值与文案同源：VERIFY_GATE.match8 改成 5% 后，判定与文案里的阈值一起变；改回后恢复",
+      thr.low.ok === true && /0\.05/.test(thr.low.summary) && thr.low.gate.match8 === 0.05
+      && thr.low.gate.match8 === 0.05
+      && thr.restored.ok === false && /掩码 IoU/.test(thr.restored.summary),
+      "5% 时：" + thr.low.summary.slice(0, 110));
+    fs.writeFileSync(path.join(OUT, "verify-clauses.json"), JSON.stringify({ A, B, thr }, null, 2));
+  }
+
   check("整个过程无未捕获的页面错误", pageErrors.length === 0, pageErrors.join(" | ") || "0 errors");
 
   /* ---- persist the summary ------------------------------------------- */

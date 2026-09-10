@@ -543,7 +543,9 @@
       /* 4. font baking */
       (scene ? scene.elements : []).forEach(function (el) {
         var st = (input.styleOverrides || {})[el.id] || {};
-        var scaled = st.scale && Math.abs(st.scale - 1) > 1e-6;
+        var stExp = (input.exportableOverrides || input.styleOverrides || {})[el.id] || {};
+        var rawScaled = st.scale && Math.abs(st.scale - 1) > 1e-6;
+        var scaled = stExp.scale && Math.abs(stExp.scale - 1) > 1e-6;
         var cellFile = el.font && el.font.folder && el.font.folder.files && el.font.folder.files[0];
         // 字号缩放的账目：字体字形（fontFamily）和精灵字形（没有 fontFamily，预览也按
         // scale 放大绘制）都要算，两种都要重建贴图。
@@ -551,7 +553,7 @@
           unexportable.push({ elementId: el.id, kind: el.kind,
             feature: "字号（缩放 " + st.scale + "×）",
             why: "该元素没有字体文件夹可以重建（不是文字/数字串），放大只在预览里生效" });
-        } else if (scaled && !bakeScale) {
+        } else if (rawScaled && !bakeScale) {
           scaledInSafeMode.push(el.id + "·" + st.scale + "×");
           unexportable.push({ elementId: el.id, kind: el.kind,
             feature: "字号（缩放 " + st.scale + "×）",
@@ -890,7 +892,9 @@
       if (!scene) continue;
       for (var e = 0; e < scene.elements.length; e++) {
         var el = scene.elements[e];
-        var st = (input.styleOverrides || {})[el.id] || {};
+        // 烘焙只认「可导出子集」（projectExportableOverrides 剔掉的缩放一律不烘）；
+        // 账目/安全模式清单仍看原始 overrides（见 plan()）。
+        var st = (input.exportableOverrides || input.styleOverrides || {})[el.id] || {};
         var cellScale = input.scaleBake && st.scale && Math.abs(st.scale - 1) > 1e-6 ? Number(st.scale) : 1;
         var baked;
         if (st.fontFamily) baked = bakeFontGlyphs(el, st, cellScale);
@@ -1018,6 +1022,45 @@
     return { same: same, total: total, ratio: total ? same / total : 1, worst: worst };
   }
 
+  /**
+   * 诊断用差异图：R = alpha(形状)差异、G = 颜色差异，都 ×6 放大。
+   * 纯颜色不同 → 一片绿；形状/位置不同 → 红/黄。同时给出统计，供诊断包与表格用。
+   */
+  function diffCanvasOf(a, b) {
+    var w = Math.min(a.width, b.width), h = Math.min(a.height, b.height);
+    var da = a.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+    var db = b.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+    var cv = document.createElement("canvas");
+    cv.width = w; cv.height = h;
+    var ctx = cv.getContext("2d", { willReadFrequently: true });
+    var img = ctx.createImageData(w, h);
+    var out = img.data;
+    var amp = 6;
+    var over8 = 0, over32 = 0, maxColor = 0, maxAlpha = 0, worst = null, worstD = -1;
+    for (var i = 0, p = 0; i < w * h; i++, p += 4) {
+      var dA = Math.abs(da[p + 3] - db[p + 3]);
+      var dC = Math.max(Math.abs(da[p] - db[p]), Math.abs(da[p + 1] - db[p + 1]), Math.abs(da[p + 2] - db[p + 2]));
+      var d = Math.max(dA, dC);
+      if (d > 8) over8++;
+      if (d > 32) over32++;
+      if (dA > maxAlpha) maxAlpha = dA;
+      if (dC > maxColor) maxColor = dC;
+      if (d > worstD) { worstD = d; worst = { x: i % w, y: Math.floor(i / w) }; }
+      out[p] = Math.min(255, dA * amp);
+      out[p + 1] = Math.min(255, dC * amp);
+      out[p + 2] = 0;
+      out[p + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    return { canvas: cv, stats: {
+      width: w, height: h, pixelsOver8: over8, pixelsOver32: over32,
+      over8Fraction: w * h ? over8 / (w * h) : 0,
+      maxColorDelta: maxColor, maxAlphaDelta: maxAlpha, worstPixel: worstD,
+      worstAt: worst, amplified: amp,
+      meaning: "R=形状(alpha)差异，G=颜色差异，都 ×" + amp + " 放大；全黑 = 逐像素相同"
+    } };
+  }
+
   function iouOf(a, b) {
     var both = 0, onlyA = 0, onlyB = 0;
     var n = Math.min(a.length, b.length);
@@ -1057,10 +1100,20 @@
    *                        so anything preview-only legitimately shows up as a
    *                        difference instead of being hidden.
    */
+  /* ---------------- 导出前后一致性的判据（唯一出处） ----------------
+   * 结论文案、对话框的高亮、toast 全部由这里的数据生成，不再各写一句话 ——
+   * 之前出现过"IoU 是 1.0000 却提示 IoU < 0.97"的假话，就是因为文案与判据是两处逻辑。 */
+  var VERIFY_GATE = {
+    iou: 0.97,          // alpha 掩码 IoU：形状/位置必须一致
+    match8: 0.995       // 有设计背景时 alpha 掩码会退化成"整张表都是墨"，必须看逐像素（±8/255）
+  };
+
+  function pct(v) { return (v * 100).toFixed(2) + "%"; }
+
   async function verify(input, bytes, opts) {
     opts = opts || {};
     var pkg = await CW.openZip(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-    var out = { trees: [], ok: true, pkg: pkg, images: {} };
+    var out = { trees: [], ok: true, pkg: pkg, images: {}, gate: { iou: VERIFY_GATE.iou, match8: VERIFY_GATE.match8 } };
     var dirs = (input.plan && input.plan.trees) || Object.keys(input.trees);
     for (var i = 0; i < dirs.length; i++) {
       var dir = dirs[i];
@@ -1089,6 +1142,9 @@
       var match1 = matchRatioOf(beforeCanvas, canvas, 1);
       // 容差 8/255：真正的回归（位置/字号/内容错了）一定远超这个量级。
       var match8 = matchRatioOf(beforeCanvas, canvas, 8);
+      // 诊断用差异图：R = 形状（alpha）差异，G = 颜色差异，都是 ×6 放大 —— 一眼能分出
+      // "形状不一样"还是"只有颜色不一样"。
+      var diff = diffCanvasOf(beforeCanvas, canvas);
       var w = canvas.width, h = canvas.height;
       var els = [];
       scene.elements.forEach(function (el) {
@@ -1121,11 +1177,27 @@
       });
       var missing = [];
       els.forEach(function (e) { if (e.before && !e.after) missing.push(e.id); });
-      // 判定：alpha 掩码 IoU ≥ 0.97；有设计背景时，alpha 掩码会退化成"整张表都是墨"，
-      // 这种情况下必须再看逐像素一致率（±8/255 容差）。
+      // 判据（口径与之前完全一致，只是显式列出来）：alpha 掩码 IoU ≥ gate.iou；
+      // 有设计背景时逐像素一致率（±8/255）≥ gate.match8。
       var needMatch = !!input.paintBackground;
-      var pass = cmp.iou >= 0.97 && (!needMatch || match8.ratio >= 0.995);
+      var crit = [
+        { key: "iou", label: "掩码 IoU", value: cmp.iou, threshold: VERIFY_GATE.iou,
+          pass: cmp.iou >= VERIFY_GATE.iou,
+          note: "墨迹的位置/形状必须一致" },
+        { key: "match8", label: "逐像素一致率（±8/255）", value: match8.ratio, threshold: VERIFY_GATE.match8,
+          pass: !needMatch || match8.ratio >= VERIFY_GATE.match8,
+          required: needMatch,
+          note: needMatch
+            ? "有设计背景：alpha 掩码会退化成“整张表都是墨”，这时只有逐像素才灵敏"
+            : "无设计背景：alpha 掩码已经够灵敏，本条只作参考、不参与判定" }
+      ];
+      var pass = crit.every(function (c) { return c.pass; });
       if (!pass) out.ok = false;
+      var failed = crit.filter(function (c) { return !c.pass; });
+      var okc = crit.filter(function (c) { return c.pass; });
+      var verdict = pass ? "通过"
+        : "未通过：" + failed.map(function (c) { return c.label + " " + pct(c.value) + " < 阈值 " + pct(c.threshold); }).join("；")
+          + (okc.length ? "（已通过：" + okc.map(function (c) { return c.label + " " + pct(c.value); }).join("、") + "）" : "");
       out.trees.push({
         dir: dir, iou: cmp.iou, both: cmp.both, onlyBefore: cmp.onlyOracle, onlyAfter: cmp.onlyRender,
         match: match.ratio, match1: match1.ratio, match8: match8.ratio, worstPixel: match8.worst,
@@ -1133,9 +1205,43 @@
         worstElementDelta: worst,
         worstElement: worstEl ? { id: worstEl.id, kind: worstEl.kind, delta: worstEl.delta } : null,
         missingAfter: missing,
-        elements: els, pass: pass
+        elements: els, pass: pass, criteria: crit, failedKeys: failed.map(function (c) { return c.key; }),
+        verdict: verdict, needMatch: needMatch, size: [canvas.width, canvas.height],
+        diffStats: diff.stats
       });
-      out.images[dir] = { canvas: canvas, before: beforeCanvas };
+      out.images[dir] = { canvas: canvas, before: beforeCanvas, diff: diff.canvas };
+    }
+    // 总体结论：点名真正没过的那条判据（多判据时把"过了哪些、栽在哪条"都说清楚）
+    var bad = out.trees.filter(function (t) { return !t.pass; });
+    if (!bad.length) {
+      var minIou = Math.min.apply(null, out.trees.map(function (t) { return t.iou; }));
+      var minM = Math.min.apply(null, out.trees.map(function (t) { return t.match8; }));
+      out.summary = "✔ 校验通过：全部 " + out.trees.length + " 棵树都满足 掩码 IoU ≥ "
+        + VERIFY_GATE.iou + "（最低 " + minIou.toFixed(4) + "）"
+        + (out.trees.some(function (t) { return t.needMatch; })
+            ? " 且 逐像素一致率 ±8/255 ≥ " + VERIFY_GATE.match8 + "（最低 " + pct(minM) + "）" : "");
+    } else {
+      var byKey = {};
+      bad.forEach(function (t) {
+        t.failedKeys.forEach(function (k) {
+          byKey[k] = byKey[k] || { dirs: [], worst: null };
+          byKey[k].dirs.push(t.dir);
+          var c = t.criteria.filter(function (x) { return x.key === k; })[0];
+          if (c && (byKey[k].worst === null || c.value < byKey[k].worst)) byKey[k].worst = c.value;
+        });
+      });
+      out.failedCriteria = Object.keys(byKey).map(function (k) {
+        return { key: k, dirs: byKey[k].dirs, worst: byKey[k].worst,
+                 threshold: VERIFY_GATE[k],
+                 label: (bad[0].criteria.filter(function (x) { return x.key === k; })[0] || {}).label || k };
+      });
+      out.summary = "✘ 未通过校验：" + out.failedCriteria.map(function (f) {
+        return f.dirs.length + " 棵树的" + f.label + "低于阈值（最差 " + pct(f.worst) + " < " + pct(f.threshold) + "）";
+      }).join("；") + "。没栽在的判据：" + (out.trees[0] && out.trees[0].criteria.filter(function (c) {
+        return out.trees.every(function (t) { return t.criteria.filter(function (x) { return x.key === c.key; })[0].pass; });
+      }).map(function (c) { return c.label + "（最低 " + pct(Math.min.apply(null, out.trees.map(function (t) {
+        return t.criteria.filter(function (x) { return x.key === c.key; })[0].value; }))) + "）"; }).join("、") || "无")
+        + "。导出包已经生成、可以用；这条只说明导出结果与预览在上面点名的判据上不一致。";
     }
     return out;
   }
@@ -1145,6 +1251,8 @@
     plan: plan,
     build: build,
     verify: verify,
+    /** 导出前后一致性校验的阈值（唯一出处）：verify() 用它判定，对话框/toast 的文案也由它生成。 */
+    VERIFY_GATE: VERIFY_GATE,
     writeZip: writeZip,
     crc32: crc32,
     patchConfigBytes: patchConfigBytes,

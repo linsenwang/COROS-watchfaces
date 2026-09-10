@@ -191,6 +191,23 @@
   }
 
   /** Parses `{x,y}`. */
+  /**
+   * 配置里的颜色值 → CSS 颜色。接受 #rrggbb / #rgb / 0xrrggbb / rrggbb / 十进制；
+   * 认不出来（例如某些元素的 *_color 键其实存的是贴图路径）返回 null，宁可不改渲染。
+   */
+  function normaliseColorValue(raw) {
+    var s = String(raw == null ? "" : raw).trim();
+    if (!s) return null;
+    if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(s)) return s;
+    if (/^0x[0-9a-f]{6}$/i.test(s)) return "#" + s.slice(2);
+    if (/^[0-9a-f]{6}$/i.test(s)) return "#" + s;
+    if (/^\d+$/.test(s)) {
+      var n = Number(s);
+      if (n >= 0 && n <= 0xffffff) return "#" + ("000000" + n.toString(16)).slice(-6);
+    }
+    return null;
+  }
+
   function parseConfigPos(value) {
     if (!value) return null;
     var m = /^\{\s*(-?\d+)\s*,\s*(-?\d+)\s*\}$/.exec(value);
@@ -2405,6 +2422,22 @@
           x += cells[j].advance;
         }
       }
+
+      // 配置里的 *_font_color / *_icon_color 是真机上的取色来源：渲染器一直没读它，
+      // 结果「导出包原样重渲染」把彩色文字画成白的（手表上其实是彩色的）。
+      // 在这里统一读进 style.color，绘制侧（makeTextCell / 宿主的 drawTinted）就会用上。
+      elements.forEach(function (el) {
+        if (el.style && el.style.color) return;
+        var keys = el.colorKeys || [];
+        for (var ci = 0; ci < keys.length; ci++) {
+          if (!keys[ci]) continue;
+          var raw = String(config.get(keys[ci]) || "").trim();
+          if (!raw) continue;
+          el.style = el.style || {};
+          el.style.color = normaliseColorValue(raw);
+          break;
+        }
+      });
 
       var scene = new Scene({
         width: W,

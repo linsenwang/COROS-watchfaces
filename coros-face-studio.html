@@ -3961,16 +3961,17 @@ function scaledRectSpan(v0, scale, centre){
  *   绝对定位字形组（time_*_high/low_pos）：按 glyphGroupShift 同一套数学移动；
  *   自动对齐时间：autoalign_time_digit_one_real_xsize 同倍数（渲染器布局用它）。
  */
-async function buildScaleBakedTrees(scenes){
+async function buildScaleBakedTrees(scenes, overrides){
   var out = { trees:{}, scenes:{}, baked:[], count:0 };
+  var ov = overrides || S.styleOverrides;      // 导出侧只认「可导出子集」的那份（见 projectExportableOverrides）
   var dirs = Object.keys(scenes);
   for (var i=0;i<dirs.length;i++){
     var dir = dirs[i];
     var src = scenes[dir];
     if (!src) continue;
     var scene = await CW.buildScene(S.pkg, dir, { configText: src.configText, complication: S.complication || undefined });
-    var groups = CW.fixedGlyphGroups(scene.elements, S.styleOverrides);
-    var scaleOf = function(el){ var st = S.styleOverrides[el.id] || {}; var v = st.scale == null ? 1 : Number(st.scale); return isFinite(v) && Math.abs(v-1) > 1e-6 ? v : 1; };
+    var groups = CW.fixedGlyphGroups(scene.elements, ov);
+    var scaleOf = function(el){ var st = ov[el.id] || {}; var v = st.scale == null ? 1 : Number(st.scale); return isFinite(v) && Math.abs(v-1) > 1e-6 ? v : 1; };
     var touched = 0;
     var digitOneScale = 1;
     scene.elements.forEach(function(el){
@@ -3995,7 +3996,7 @@ async function buildScaleBakedTrees(scenes){
         touched++;
       }
       if ((el.posKeys || []).length){
-        var sh = CW.glyphGroupShift(el, groups, S.styleOverrides);
+        var sh = CW.glyphGroupShift(el, groups, ov);
         if (sh.x || sh.y){
           CW.setElementBounds(scene, el.id, { x: b.x + sh.x, y: b.y + sh.y });
           touched++;
@@ -4056,18 +4057,73 @@ async function ensureAllScenes(){
  * 旋转/不透明度/字距没有 config 键、界面也不提供（见 STYLE_FIELDS）；这里仍然过滤一遍是
  * 为了兼容手改过的工程 JSON。字号缩放现在可导出（烘字形），不再排除。
  */
-function projectExportableOverrides(overrides, keepScale){
+/** 字体文件夹的稳定标识。渲染器给的 folder 有时是路径字符串、有时是 {folder, files} 对象。 */
+function fontFolderKey(el){
+  var f = el.font && el.font.folder;
+  if (!f) return null;
+  if (typeof f === "string") return f;
+  if (f.folder && typeof f.folder === "string") return f.folder;
+  if (f.path && typeof f.path === "string") return f.path;
+  if (f.files && f.files.length) return (f.files[0].name || "files") + "#" + f.files.length;
+  return null;                       // 认不出来就当作不共用（退回原行为，绝不误伤）
+}
+
+/**
+ * 同一个字体文件夹被多个元素共用、而它们的放大倍数不同时，返回冲突（folder → 元素/倍数）。
+ * 字形 PNG 是按**文件夹**烘焙的：一个文件夹只能有一个格子尺寸，硬烘就会把别的元素也改大
+ * （预览不变、手表变了）。这类缩放在导出侧做不到，必须剔除并说明，而不是发一个和预览不一样的包。
+ */
+function sharedFontScaleConflicts(scene, overrides){
+  var byFolder = {};
+  ((scene && scene.elements) || []).forEach(function(el){
+    var key = fontFolderKey(el);
+    if (!key) return;
+    // 只看"会被画出来"的元素：隐藏的元素导出时键被清空、手表上不画（预览校验也不算它），
+    // 它们的格子尺寸不影响任何可见内容 —— 否则「隐藏的秒」会把整串时间的放大判成冲突。
+    if (!isVisible(el)) return;
+    (byFolder[key] = byFolder[key] || []).push(el);
+  });
+  var out = {};
+  Object.keys(byFolder).forEach(function(f){
+    var users = byFolder[f];
+    if (users.length < 2) return;
+    var scales = {};
+    users.forEach(function(el){
+      var s = num((overrides[el.id] || {}).scale, 1);
+      if (!isFinite(s) || Math.abs(s - 1) <= 1e-6) s = 1;
+      scales[s] = (scales[s] || 0) + 1;
+    });
+    if (Object.keys(scales).length < 2) return;            // 整组同一个倍数：没问题
+    users.forEach(function(el){
+      var s = num((overrides[el.id] || {}).scale, 1);
+      if (isFinite(s) && Math.abs(s - 1) > 1e-6){
+        out[el.id] = { folder: f, users: users.map(function(u){ return u.id; }), scales: scales };
+      }
+    });
+  });
+  return out;
+}
+
+function projectExportableOverrides(overrides, keepScale, scene){
   var out = {}, dropped = [];
+  var conflicts = keepScale ? sharedFontScaleConflicts(scene || S.scene, overrides || {}) : {};
   Object.keys(overrides || {}).forEach(function(id){
     var o = overrides[id] || {};
     var p = Object.assign({}, o);
     if (p.rotation) { dropped.push(id + "·旋转"); delete p.rotation; }
     if (p.opacity != null && Math.abs(num(p.opacity,1) - 1) > 1e-6) { dropped.push(id + "·不透明度"); delete p.opacity; }
     if (p.scale != null && Math.abs(num(p.scale,1) - 1) > 1e-6) {
-      // 放大烘焙模式下 scale 会被烘进字形贴图（格子 + rect/位置一起改），所以它算
-      // 可导出、要留在基准里；安全模式下它只存在于预览，必须排除。
-      if (keepScale) p.scale = Number(p.scale);
-      else { dropped.push(id + "·缩放"); p.scale = 1; }
+      if (conflicts[id]) {
+        var c = conflicts[id];
+        dropped.push(id + "·缩放（字体文件夹 " + c.folder + " 被 " + c.users.length + " 个元素共用、倍数不同："
+          + JSON.stringify(c.scales) + "，按文件夹烘焙只能有一个尺寸，本次没有导出这个放大）");
+        p.scale = 1;
+      } else if (keepScale) {
+        // 放大烘焙模式下 scale 会被烘进字形贴图（格子 + rect/位置一起改），所以它算可导出。
+        p.scale = Number(p.scale);
+      } else {
+        dropped.push(id + "·缩放"); p.scale = 1;
+      }
     }
     if (p.letterSpacing != null && Math.abs(num(p.letterSpacing,0)) > 1e-6) {
       // 字距没有 config 键，烘焙也是逐格换像素（一格一个字，编码不了字距），而且它
@@ -4075,15 +4131,12 @@ function projectExportableOverrides(overrides, keepScale){
       dropped.push(id + "·字距");
       p.letterSpacing = 0;
     }
-    if (p.color) {
-      // 颜色导出成 *_font_color 键，而不是像素：渲染器本身不绘制这个键，
-      // 所以把它留在对比基准里必然对不上。颜色由 zip 检查（unzip -p）单独验证。
-      dropped.push(id + "·颜色");
-      p.color = null;
-    }
+    // 颜色**不再**剔除：它是可导出的 *_font_color / *_icon_color 键，渲染器现在也会读它
+    // （见 coros-watchface-renderer.js buildScene 末尾），两侧都画上颜色才比得准。
+    // 配置键本身另有逐键校验（unzip -p）。
     out[id] = p;
   });
-  return { overrides: out, dropped: dropped };
+  return { overrides: out, dropped: dropped, scaleConflicts: conflicts };
 }
 
 /** 导出前后的对比都用同一个 painter：makePaintState + paintSceneInto。 */
@@ -4126,9 +4179,11 @@ async function openExportDialog(){
     // （只是保留 scale 覆盖），这样校验比的才是「预览里的放大」vs「导出包的放大」。
     var bakeScale = S.bakeFontScale !== false;
     var bakedTrees = null;
-    if (bakeScale) { bakedTrees = await buildScaleBakedTrees(scenes); step("放大烘焙：算出导出侧几何（" + bakedTrees.count + " 棵树）"); }
     var beforeCanvases = {};
-    var projection = projectExportableOverrides(S.styleOverrides, bakeScale);
+    // 预览基准 = 「导出真正能做到的效果」：贴图/几何/字体/颜色都画上，只排除做不到的
+    // （旋转/不透明度/字距，以及共用字体文件夹下烘焙不了的缩放）。
+    var projection = projectExportableOverrides(S.styleOverrides, bakeScale, S.scene);
+    if (bakeScale) { bakedTrees = await buildScaleBakedTrees(scenes, projection.overrides); step("放大烘焙：算出导出侧几何（" + bakedTrees.count + " 棵树）"); }
     var dirs = S.pkg.resolutions.map(function(r){ return r.dir; });
     dirs.forEach(function(dir){
       var sc = scenes[dir];
@@ -4151,6 +4206,8 @@ async function openExportDialog(){
       scenes: bakedTrees ? Object.assign({}, scenes, bakedTrees.scenes) : scenes,
       originalBounds: S.originalBounds,
       styleOverrides: S.styleOverrides, visibility: S.visibility,
+      // 导出侧真正执行的缩放/字体：可导出子集（剔掉了做不到的那些）
+      exportableOverrides: projection.overrides,
       scaleBake: bakeScale, scaleBaked: bakedTrees ? bakedTrees.baked : [],
       hasCompiledBin: !!S.pkg.hasCompiledBin, treeOrder: dirs,
       faceName: (S.info && S.info.m_name) || S.zipName,
@@ -4172,6 +4229,128 @@ async function openExportDialog(){
   } finally {
     hideLoader();
   }
+}
+
+/* ------------------------------------------- 导出校验诊断包（失败可诊断）---- */
+/* 只给一个红字，用户手上就没有能给我们的东西。一个 zip 带上：每棵树的校验基准/导出包
+ * 重渲染/放大差异图 + 数字、设计 JSON、产出的包、导出方案、当时的环境（背景/字体/校验
+ * 参数）。下次这种一次性失败就能一轮定位，而不是靠猜。 */
+function b64ToU8(b64){
+  var bin = atob(b64), u = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u;
+}
+function pngBytesOfCanvas(cv){ return b64ToU8(cv.toDataURL("image/png").split(",")[1]); }
+function jsonBytesOf(obj){ return new TextEncoder().encode(JSON.stringify(obj, null, 2)); }
+function textBytesOf(s){ return new TextEncoder().encode(String(s)); }
+/** 诊断包里统一用 store（不压缩）：诊断包不是产物，确定性与可读性优先。 */
+function diagEntry(name, bytes){
+  return { rawName: new TextEncoder().encode(name), flags: 0x800, method: 0,
+           crc32: CX.crc32(bytes), payload: bytes, uncompressedSize: bytes.length, isDirectory: false };
+}
+
+/** 哪些元素在写这个 config 键（把"争用键"说清楚：谁跟谁抢）。 */
+function conflictOwners(key, scene){
+  scene = scene || S.scene; if (!scene) return [];
+  return scene.elements.filter(function(el){
+    return [].concat(el.posKeys || [], el.rectKeys || [], el.fontKey ? [el.fontKey] : [],
+      el.colorKeys || [], el.visibleKey ? [el.visibleKey] : []).indexOf(key) >= 0;
+  });
+}
+
+/** 生成诊断包：{bytes, fileName, files:[...]}；没有校验结果时返回 null。 */
+async function buildVerifyDiagnostics(){
+  var ctx = S.exportCtx;
+  if (!CX || typeof CX.writeZip !== "function" || !ctx || !ctx.verify) return null;
+  var v = ctx.verify;
+  var entries = [], files = [];
+  function add(name, bytes){ entries.push(diagEntry(name, bytes)); files.push(name); }
+
+  var dirs = Object.keys(v.images || {}).sort();
+  dirs.forEach(function(dir){
+    var im = v.images[dir];
+    if (im.before) add("verify/" + dir + "/before.png", pngBytesOfCanvas(im.before));   // 预览基准（可导出子集）
+    if (im.canvas) add("verify/" + dir + "/after.png", pngBytesOfCanvas(im.canvas));    // 导出包原样重渲染
+    if (im.diff) add("verify/" + dir + "/diff.png", pngBytesOfCanvas(im.diff));         // ×6 放大差异图
+    var t = v.trees.filter(function(x){ return x.dir === dir; })[0];
+    if (t) add("verify/" + dir + "/meta.json", jsonBytesOf({
+      dir: dir, pass: t.pass, verdict: t.verdict, failedKeys: t.failedKeys,
+      criteria: t.criteria, iou: t.iou, match: t.match, match1: t.match1, match8: t.match8,
+      worstPixel: t.worstPixel, onlyBefore: t.onlyBefore, onlyAfter: t.onlyAfter,
+      worstElementDelta: t.worstElementDelta, worstElement: t.worstElement,
+      missingAfter: t.missingAfter, diffStats: t.diffStats,
+      elements: t.elements
+    }));
+  });
+
+  if (ctx.result) add("product/" + ctx.result.fileName, ctx.result.bytes);
+  add("design.json", jsonBytesOf(projectJSON()));
+  add("plan.json", jsonBytesOf(ctx.input.plan || null));
+  var usedFamilies = {};
+  Object.keys(S.styleOverrides || {}).forEach(function(id){
+    if (S.styleOverrides[id] && S.styleOverrides[id].fontFamily) usedFamilies[S.styleOverrides[id].fontFamily] = id;
+  });
+  add("env.json", jsonBytesOf({
+    at: new Date().toISOString(),
+    face: { name: (S.info && S.info.m_name) || S.zipName, zip: S.zipName,
+            template: (S.info && S.info.o_template_id) || null, hasCompiledBin: !!(S.pkg && S.pkg.hasCompiledBin) },
+    tree: S.tree, trees: Object.keys(S.configByTree || {}),
+    verdict: { ok: v.ok, summary: v.summary, gate: v.gate, failedCriteria: v.failedCriteria || null },
+    bakeFontScale: S.bakeFontScale !== false,
+    exportVerifySize: EXPORT_VERIFY_SIZE,
+    verifyCanvasSizes: dirs.reduce(function(o, d){
+      var im = v.images[d];
+      o[d] = im.before ? [im.before.width, im.before.height] : null;
+      return o;
+    }, {}),
+    sceneSizes: Object.keys(ctx.input.scenes || {}).reduce(function(o, d){
+      var sc = ctx.input.scenes[d];
+      o[d] = sc ? [sc.width, sc.height] : null;
+      return o;
+    }, {}),
+    projectionDropped: ctx.projectionDropped || [],
+    backdrop: S.backdrop,
+    bg: { mode: (S.bg || {}).mode || "none", color: (S.bg || {}).color || null,
+          from: (S.bg || {}).from || null, to: (S.bg || {}).to || null, angle: (S.bg || {}).angle,
+          imageName: (S.bg || {}).name || null,
+          imageNatural: S.bgImage ? [S.bgImage.naturalWidth, S.bgImage.naturalHeight] : null,
+          source: "paintDesignBg() —— 导出侧 background.png 由它渲染，再叠上源包自带的 background.png" },
+    artworkPreviewOnly: !!S.artwork,
+    fonts: {
+      status: (document.fonts && document.fonts.status) || "?",
+      usedByStyleOverrides: Object.keys(usedFamilies).map(function(f){ return f + " → " + usedFamilies[f]; }),
+      available: document.fonts ? Array.from(document.fonts).map(function(f){
+        return f.family + " " + f.weight + " " + f.style + (f.status ? " (" + f.status + ")" : "");
+      }) : []
+    },
+    render: { devicePixelRatio: window.devicePixelRatio, viewport: [window.innerWidth, window.innerHeight],
+              treeScenePx: Object.keys(ctx.input.scenes || {}).length }
+  }));
+
+  var readme = [
+    "COROS 表盘工坊 · 导出前后一致性校验诊断包",
+    "生成时间：" + new Date().toISOString(),
+    "",
+    "结论：" + (v.summary || (v.ok ? "通过" : "未通过")),
+    "",
+    "文件：",
+    "  verify/<树>/before.png  校验基准画布（预览侧的「可导出子集」：字体烘焙、颜色、几何、显隐、设计背景）",
+    "  verify/<树>/after.png   导出包原样重渲染（不传任何设计侧状态 = 手表拿到的 config+PNG 自己渲染的样子）",
+    "  verify/<树>/diff.png    ×6 放大差异图：R = 形状(alpha)差异，G = 颜色差异，全黑 = 逐像素相同",
+    "  verify/<树>/meta.json   该树的数字：判据 值/阈值/是否参与判定、逐元素墨迹框偏差、差异统计",
+    "  design.json             导出时的设计（工程 JSON，含每棵树的 configText）",
+    "  plan.json               导出方案（写入/清空/争用的键、字体烘焙清单、无法导出的项）",
+    "  env.json                当时的界面状态（背景模式与来源、字体是否就绪、校验尺寸、浏览器字体表）",
+    "  product/<文件名>.zip    这次导出的产物（原样）",
+    "",
+    "怎么读：diff.png 一片绿 = 只有颜色不同；红/黄 = 形状或位置不同。",
+    "一眼定位：先看 diff 哪里亮，再看 meta.json 的 diffStats/maxColorDelta/maxAlphaDelta 判断是颜色还是形状。"
+  ].join("\n");
+  add("README.txt", textBytesOf(readme));
+
+  var bytes = await CX.writeZip(entries);
+  var face = String((S.info && S.info.m_name) || S.zipName || "coros-face").replace(/[\\/:*?"<>|\s]+/g, "_").replace(/^_+|_+$/g, "");
+  return { bytes: bytes, fileName: face + "-verify-diag.zip", files: files };
 }
 
 function fmtEdit1(e){ return e; }
@@ -4207,6 +4386,18 @@ function renderExportDialog(){
       + '<b>本次的 config.txt 改动与字形替换不一定在实机上生效</b>。LOWER DOWN 这类没有 .bin 的表盘才是完全可编辑的。</div>');
   }
 
+  // 有"做法上做不到"的改动时先说清楚（例如共用字体文件夹下烘不了的缩放）——
+  // 已经按"预览与导出一致"处理，但用户必须知道这次没导出他的放大。
+  var hardDrops = (ctx.projectionDropped || []).filter(function(s){ return /·缩放（/.test(s); });
+  if (hardDrops.length){
+    out.push('<div class="verdict bad" style="margin-bottom:6px">⚠ 有改动这次导出做不到，已按「预览与导出保持一致」处理（不会发一个和预览不一样的包）：</div>');
+    out.push('<ul class="exList">');
+    hardDrops.forEach(function(s){ out.push('<li>' + esc(s) + '</li>'); });
+    out.push('</ul>');
+    out.push('<div class="sub">字形贴图是按<b>字体文件夹</b>烘焙的（一个文件夹只能有一个格子尺寸）。'
+      + '要让某个元素单独放大，请先给它指定一个独立的字体文件夹；或者让共用的这组元素用同一个缩放。</div>');
+  }
+
   out.push('<h3>将要写入的树</h3>');
   if (!plan.patched.length) out.push('<div class="sub">没有任何改动，导出结果与原文件内容相同。</div>');
   plan.patched.forEach(function(p){
@@ -4228,7 +4419,22 @@ function renderExportDialog(){
     if (st.geometryKeys.length) out.push('<div class="keys">几何键：' + st.geometryKeys.map(esc).join('、') + '</div>');
     if (st.colorKeys.length) out.push('<div class="keys">颜色键：' + st.colorKeys.map(esc).join('、') + '</div>');
     if (st.hiddenEls.length) out.push('<div class="keys">隐藏：' + st.hiddenEls.map(esc).join('、') + '</div>');
-    if (st.conflicts.length) out.push('<div class="keys" style="color:var(--warn)">争用键（后写覆盖前写）：' + st.conflicts.map(esc).join('、') + '</div>');
+    if (st.conflicts.length) {
+      out.push('<div class="keys" style="color:var(--warn)"><b>争用键（同一个 config 键被多个元素写，后写的覆盖前写的）</b></div>');
+      st.conflicts.forEach(function(k){
+        var owners = conflictOwners(k, S.scene);
+        var names = owners.map(function(el){ return labelCN(el) + '（' + el.id + '）'; }).join(' 与 ') || '（本树里找不到归属元素）';
+        var vals = owners.map(function(el){ return (S.styleOverrides[el.id] || {}).fontFamily || ""; });
+        var differ = owners.length > 1 && vals.filter(function(v, i, a){ return a.indexOf(v) === i; }).length > 1;
+        out.push('<div class="keys" style="color:var(--warn)">· <code>' + esc(k) + '</code>：' + esc(names) + ' 都在写它。'
+          + 'config.txt 里这个键只能有一个值 —— <b>导出后两个元素都用后写的那个</b>。'
+          + (differ
+              ? '<b>它们现在指定的字体不同</b>：手表上会一起变成后写的那个，而预览里另一个仍按自己的设置显示 —— '
+                + '这种差别会直接体现为校验里的逐像素不一致。'
+              : '两者本来想要同一个值时没有任何影响；只有想写不同值时才会让手表与预览出现差别。')
+          + '</div>');
+      });
+    }
     out.push('</div>');
   });
 
@@ -4257,28 +4463,63 @@ function renderExportDialog(){
   }
 
   out.push('<h3>导出前后一致性校验</h3>');
+  var G = (CX && CX.VERIFY_GATE) || { iou: 0.97, match8: 0.995 };
   if (!ctx.verify){
-    out.push('<div class="sub">点「导出为 .zip」后，这里会显示重新打开导出包后逐树的 IoU 与逐元素墨迹框对比。低于 0.97 会标为「未通过校验」。</div>');
+    out.push('<div class="sub">点「导出为 .zip」后，这里会显示重新打开导出包后逐树的<b>判据明细</b>（值 / 阈值 / 是否参与判定）与逐元素墨迹框对比。</div>');
+    out.push('<div class="sub">判据：<b>掩码 IoU ≥ ' + G.iou + '</b>；有设计背景时再加一条 <b>逐像素一致率（±8/255）≥ '
+      + (G.match8 * 100).toFixed(1) + '%</b> —— alpha 掩码在“有设计背景”时会退化成整张表都是墨，那种情况只有逐像素才灵敏。</div>');
   } else {
     var v = ctx.verify;
-    out.push('<div class="verdict ' + (v.ok ? 'ok' : 'bad') + '">'
-      + (v.ok ? '✔ 校验通过（全部树 IoU ≥ 0.97）' : '✘ 未通过校验：有树的 IoU < 0.97，说明导出结果与预览不一致，请查看下表')
-      + '</div>');
-    out.push('<table class="exT"><tr><th>树</th><th>尺寸</th><th>IoU</th><th>逐像素一致率</th><th>仅预览有</th><th>仅导出有</th><th>最大元素偏差</th><th>结论</th></tr>');
+    // 结论直接用导出器算出来的 summary：判据与文案同一处，不会再出现“IoU 是 1.0000 却说 IoU < 0.97”
+    out.push('<div class="verdict ' + (v.ok ? 'ok' : 'bad') + '">' + esc(v.summary || (v.ok ? "✔ 校验通过" : "✘ 未通过校验")) + '</div>');
+    if (ctx.result){
+      out.push('<div class="sub"><b>导出包已经生成</b>（' + esc(ctx.result.fileName) + '，'
+        + ctx.result.bytes.length.toLocaleString() + ' 字节，见下面「产出」）。'
+        + (v.ok ? '校验通过：导出结果与预览在上面的判据上一致。'
+                : '「未通过校验」只说明导出结果与预览在上面<b>点名的那条判据</b>上不一致 —— <b>包本身是完整可用的</b>'
+                  + '（config.txt / 贴图 / background.png 都已写入），用不用由你判断；点「保存诊断包」能一次定位差在哪。') + '</div>');
+    }
+    out.push('<table class="exT"><tr><th>树</th><th>尺寸</th><th>掩码 IoU</th><th>逐像素一致率(±8/255)</th>'
+      + '<th>仅预览有</th><th>仅导出有</th><th>最大元素偏差</th><th>结论</th></tr>');
     v.trees.forEach(function(t){
       var sc = ctx.input.scenes[t.dir];
-      out.push('<tr><td>' + esc(t.dir) + '</td><td>' + (sc ? sc.width + '×' + sc.height : '?') + '</td>'
-        + '<td>' + t.iou.toFixed(4) + '</td>'
-        + '<td>' + (t.match8 != null ? (t.match8 * 100).toFixed(2) + '%' : '—') + '</td>'
+      var pick = function(k, fallback){
+        return (t.criteria || []).filter(function(c){ return c.key === k; })[0] || fallback;
+      };
+      var ci = pick("iou", { key:"iou", value:t.iou, threshold:G.iou, pass:t.iou >= G.iou });
+      var cm = pick("match8", { key:"match8", value:t.match8, threshold:G.match8, pass:true, required:false });
+      var cell = function(c, txt, isPct){
+        return '<td' + (c.pass ? '' : ' style="color:#f0a0a0;font-weight:600"') + '>' + txt
+          + '<br><span class="sub">阈值 ' + (isPct ? (c.threshold * 100).toFixed(1) + "%" : String(c.threshold))
+          + (c.required === false ? ' · 参考' : '') + '</span></td>';
+      };
+      out.push('<tr><td>' + esc(t.dir) + '</td><td>' + (sc ? sc.width + "×" + sc.height : "?") + '</td>'
+        + cell(ci, t.iou.toFixed(4), false)
+        + cell(cm, t.match8 != null ? (t.match8 * 100).toFixed(2) + "%" : "—", true)
         + '<td>' + t.onlyBefore + '</td><td>' + t.onlyAfter + '</td>'
         + '<td>' + t.worstElementDelta.toFixed(2) + ' px</td>'
-        + '<td>' + (t.pass ? '<span style="color:#7fd3a3">通过</span>' : '<span style="color:#f0a0a0">未通过</span>') + '</td></tr>');
+        + '<td>' + (t.pass ? '<span style="color:#7fd3a3">通过</span>'
+                           : '<span style="color:#f0a0a0">' + esc(t.verdict || "未通过") + '</span>') + '</td></tr>');
     });
     out.push('</table>');
+    var dts = v.trees.filter(function(t){ return v.images[t.dir] && v.images[t.dir].diff; });
+    if (dts.length){
+      out.push('<div class="sub">差异图（×6 放大）：<b>R = 形状(alpha)差异，G = 颜色差异</b>，全黑 = 逐像素相同；点图看大图。</div>');
+      out.push('<div style="display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 6px">');
+      dts.forEach(function(t){
+        var url = v.images[t.dir].diff.toDataURL("image/png");
+        var s2 = t.diffStats || {};
+        out.push('<div style="text-align:center"><a href="' + url + '" target="_blank" title="打开大图">'
+          + '<img src="' + url + '" style="width:120px;height:120px;image-rendering:pixelated;border:1px solid var(--line);background:#000"></a>'
+          + '<div class="sub">' + esc(String(t.dir).replace(/^watchface_/, "")) + '<br>色差 ' + (s2.maxColorDelta || 0)
+          + ' / 形差 ' + (s2.maxAlphaDelta || 0) + '</div></div>');
+      });
+      out.push('</div>');
+    }
     out.push('<div class="sub" style="margin-top:6px">最大元素偏差 = 每个元素墨迹外框四个边的最大差值（表盘像素）。'
-      + '校验用的是同一个绘制函数：一侧是「可导出子集」的预览（字体烘焙、颜色、几何、显隐），'
+      + '两侧用同一个绘制函数：一侧是「可导出子集」的预览（字体烘焙、颜色、几何、显隐、设计背景），'
       + '另一侧是<b>导出包原样渲染 —— 不传任何设计侧状态</b>（字体/缩放/可见性都不传），也就是手表拿到的 '
-      + '<code>config.txt</code> + PNG 自己渲染出来的样子。门禁 = 这个 IoU ≥ 0.97。'
+      + '<code>config.txt</code> + PNG 自己渲染出来的样子。判据与这里的文案同源（导出器的 VERIFY_GATE / criteria）。'
       + (ctx.projectionDropped && ctx.projectionDropped.length
           ? '以下预览专用效果不在口径内（它们本来就不导出）：' + esc(ctx.projectionDropped.join('、')) + '。'
           : '当前设计没有需要排除的预览专用效果。') + '</div>');
@@ -4296,14 +4537,36 @@ function renderExportDialog(){
 
   var actions = '<div id="exportActions">'
     + '<button class="btn primary" id="exRun"' + (ctx.busy ? ' disabled' : '') + '>' + (ctx.result ? '重新导出为 .zip' : '导出为 .zip') + '</button>'
+    + (ctx.verify ? '<button class="btn' + (ctx.verify.ok ? '' : ' primary') + '" id="exDiag" title="'
+        + (ctx.verify.ok ? '把校验基准/重渲染/差异图 + 设计/产出/方案/环境打成一个 zip' : '校验没过：打一个诊断包，一次就能定位差在哪') + '">'
+        + (ctx.verify.ok ? '保存诊断包' : '⚠ 保存诊断包') + '</button>' : '')
     + '<button class="btn" id="exClose">关闭</button>'
     + '<span class="sub" style="margin:0 0 0 8px">' + esc(fname) + ' · ' + (ctx.result ? "已生成 " + ctx.result.bytes.length.toLocaleString() + " 字节" : "尚未生成") + '</span>'
     + '</div>';
   card.innerHTML = '<div id="exportBody">' + out.join("") + '</div>' + actions;
   var run = $("#exRun"); if (run) run.onclick = runExport;
+  var diag = $("#exDiag"); if (diag) diag.onclick = saveVerifyDiagnostics;
   var close = $("#exClose"); if (close) close.onclick = function(){ $("#exportModal").classList.remove("on"); };
   var bakeBox = $("#exBake");
   if (bakeBox) bakeBox.onchange = function(){ S.bakeFontScale = !!bakeBox.checked; openExportDialog(); };
+}
+
+async function saveVerifyDiagnostics(){
+  showLoader("正在打包诊断信息…");
+  try {
+    var d = await buildVerifyDiagnostics();
+    if (!d){ toast("还没有校验结果：先点「导出为 .zip」", 4000); return; }
+    var blob = new Blob([d.bytes], { type:"application/zip" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url; a.download = d.fileName;
+    document.body.appendChild(a); a.click();
+    setTimeout(function(){ URL.revokeObjectURL(url); a.remove(); }, 4000);
+    toast("诊断包已生成：" + d.fileName + "（" + d.files.length + " 个文件）", 5000);
+  } catch (err) {
+    console.error(err);
+    toast("生成诊断包失败：" + (err.message || err), 6000);
+  } finally { hideLoader(); }
 }
 
 async function runExport(){
@@ -4333,12 +4596,13 @@ async function runExport(){
       out.report.trees, out.report.rootConfigPatched ? "根 config 已同步" : "根 config 未同步");
     ctx.verify.trees.forEach(function(t){
       console.log("[导出校验] " + t.dir + "  IoU=" + t.iou.toFixed(4)
+        + "  逐像素(±8)=" + (t.match8 * 100).toFixed(2) + "%"
         + "  仅预览有=" + t.onlyBefore + "  仅导出有=" + t.onlyAfter
-        + "  最大元素偏差=" + t.worstElementDelta.toFixed(2) + "px  " + (t.pass ? "通过" : "未通过"));
+        + "  最大元素偏差=" + t.worstElementDelta.toFixed(2) + "px  " + t.verdict);
     });
-    console.log("[导出校验总判定] " + (ctx.verify.ok ? "通过" : "未通过校验"));
-    if (!ctx.verify.ok) toast("导出完成，但未通过一致性校验（IoU < 0.97），请查看导出对话框", 6000);
-    else toast("导出完成：" + out.fileName + "（校验通过）", 4000);
+    console.log("[导出校验总判定] " + ctx.verify.summary);
+    if (!ctx.verify.ok) toast("导出完成，但未通过一致性校验 —— " + ctx.verify.summary + "（包已生成，可用；点「保存诊断包」可一次定位）", 9000);
+    else toast("导出完成：" + out.fileName + "（" + ctx.verify.summary + "）", 4000);
     ctx.savedPath = null;
   } catch (err) {
     console.error(err);
@@ -4545,6 +4809,16 @@ window.CorosFaceStudio = {
   applyEditsToOtherTrees:applyEditsToOtherTrees,
   openFile:openZipFile,
   openExportDialog:function(){ return openExportDialog(); },
+  /** 导出校验诊断包（测试与"保存诊断包"按钮共用）：{bytes, fileName, files}。 */
+  buildVerifyDiagnostics:function(){ return buildVerifyDiagnostics(); },
+  /** 用同一份产出包重跑一致性校验（同一个 painter）。测试用来改基准画布后重新判定。 */
+  reverifyExport:async function(){
+    var ctx = S.exportCtx;
+    if (!CX || !ctx || !ctx.result) return null;
+    ctx.verify = await CX.verify(ctx.input, ctx.result.bytes, { paint: exportPainter });
+    renderExportDialog();
+    return ctx.verify;
+  },
   loadProjectFile:loadProject,
   select:function(ids){ S.sel = [].concat(ids); S.primary = S.sel[S.sel.length-1] || null; render(); },
   elementBounds:function(id){ var e = S.scene && S.scene.element(id); return e ? Object.assign({}, e.bounds) : null; },
