@@ -47,6 +47,8 @@ node face.mjs --source 'LOWER DOWN-1e23bb3a.zip' --out 'Link 导入-01'
 
 ## 验收
 
+导入和字号缩放测试使用本机的 `.scratch/test/fixtures/local/LOWER DOWN.zip` 及其解压目录 `.scratch/test/fixtures/local/LOWER DOWN/`。这些文件、独立的 `CorosLink/` 仓库、工坊分发目录和 `本地归档/` 不纳入版本控制。原有本地文件的位置可查阅 `本地归档/文件位置.md`。
+
 检查 preview.png 和各 preview-部件名.png，注意圆边裁切和数字重叠。检查 report.json 的 verification.ok、limitations 和 slots。导出校验失败时进程退出码为 2。对可切换部件，命令会重新读取导出文件，检查各尺寸的每个选项是否存在及位置相同。LOWER DOWN 数字模板的日期斜杠是 time_center_polygon_icon1 指向的 icon/cen.png。隐藏时检查该键已清空且图片全透明。自定义部件字形同时重绘 icon/negative.png，心率缺失时的横杠见 preview-missing.png。其他模板若找不到独立分隔符贴图，隐藏仅对预览生效。
 
 ```sh

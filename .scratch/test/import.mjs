@@ -29,13 +29,14 @@ const ROOT = path.resolve(__dirname, "..", "..");
 const OUT = path.join(__dirname, "out", "import");
 const SHOTS = path.join(__dirname, "out", "studio");
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const PROJECT = path.join(ROOT,"LOWER DOWN");
+const LOCAL = path.join(__dirname, "fixtures", "local");
+const PROJECT = path.join(LOCAL, "LOWER DOWN");
 const FACE = path.join(PROJECT, "starter.dat");
 const PROJ_JSON = path.join(PROJECT, "coroslink-project.json");
 const PREVIEW = path.join(PROJECT, "preview.png");
 const LOWER = path.join(ROOT, "LOWER DOWN-1e23bb3a.zip");
 /* 用户真正拿到的入口：CorosLink 工程包（一个 zip 里同时有工程 json 和内嵌表盘包）。 */
-const BUNDLE = path.join(ROOT,"LOWER DOWN.zip");
+const BUNDLE = path.join(LOCAL, "LOWER DOWN.zip");
 /* 工程 JSON 自己读一份：断言里的 layoutOffsets / metric 位置等期望值都来自工程文件本身，
    不依赖被测代码的中间状态。 */
 const DESIGN = JSON.parse(fs.readFileSync(PROJ_JSON, "utf8")).design;

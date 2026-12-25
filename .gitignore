@@ -1,6 +1,12 @@
 .DS_Store
 node_modules/
-.scratch/node_modules/
-.scratch/test/out/
-.scratch/test/out/**
 *.log
+
+# Local test output and imported CorosLink fixtures
+/.scratch/test/out/
+/.scratch/test/fixtures/local/
+
+# Separate reference checkout, local distribution and archived work
+/CorosLink/
+/COROS 表盘工坊/
+/本地归档/
