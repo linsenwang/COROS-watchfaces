@@ -329,6 +329,7 @@ try {
     S.select(["autoTime"]);
     S.state.styleOverrides["autoTime"] = Object.assign({}, S.state.styleOverrides["autoTime"], { color: null, scale: 1 });
     S.render();
+    S.state.backdrop = "white"; S.render();
     const ink1 = meas();
     S.state.styleOverrides["autoTime"] = Object.assign({}, S.state.styleOverrides["autoTime"], { scale: 1.6 });
     S.render();
@@ -352,6 +353,7 @@ try {
   check("实时时钟在走（模型秒数前进）", secAdv >= 1 && secAdv <= 3, `${t1.second} -> ${t2.second}`);
   check("实时时钟在走（画布像素每秒变化）", h1 !== h2, `${h1} -> ${h2}`);
 
+  await page.click("#timeTab");
   // drag the hour slider with the mouse
   const sliderBox = await page.$eval("#tmHour", (n) => { const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; });
   const hourBefore = (await state()).time.hour;
@@ -697,7 +699,7 @@ try {
       const before = st.getBoundingClientRect().height;
       const s = document.createElement("style");
       s.id = "__growCss";
-      s.textContent = '#status::after{content:"手势中出现的提示（测试注入，占满一行）";flex:1 0 100%;}';
+      s.textContent = '#status::after{display:block;content:"手势中出现的提示（测试注入，占满一行）";flex:1 0 100%;}';
       document.head.appendChild(s);
       return { before, after: st.getBoundingClientRect().height };
     });
@@ -732,11 +734,11 @@ try {
       s1.frames > 4 && s1.uniq.length === 1,
       `采样 ${s1.frames} 帧，出现过的 #face 矩形（left,top,w,h,stageTop）：${JSON.stringify(s1.uniq)}`);
 
-    // 负对照：把布局临时改回"垂直居中"（修之前的行为），同一套采样必须能抓到画布移动 ——
+    // 负对照：把布局临时改回"状态栏高度自适应"（修之前的行为），同一套采样必须能抓到画布移动 ——
     // 证明上面那条断言不是永远为真的废话。
     await page.evaluate(() => {
       const s2 = document.createElement("style"); s2.id = "__oldLayout";
-      s2.textContent = "#viewport{place-items:center !important}";
+      s2.textContent = ".bottom{height:auto!important}";
       document.head.appendChild(s2);
     });
     await new Promise((r) => setTimeout(r, 200));
@@ -744,7 +746,7 @@ try {
     const hs2 = await dragOnce("autoTime", 30);
     const s2 = await stopSampler();
     await page.evaluate(() => { const s = document.getElementById("__oldLayout"); if (s) s.remove(); });
-    check("负对照：改回旧布局（垂直居中）后，同样刺激下画布确实会动 —— 断言能抓到",
+    check("负对照：改回旧布局（状态栏高度自适应）后，同样刺激下画布确实会动 —— 断言能抓到",
       s2.uniq.length > 1 && hs2.after > hs2.before,
       `旧布局下 #face 出现过 ${s2.uniq.length} 种：${JSON.stringify(s2.uniq)}`);
 
@@ -791,12 +793,12 @@ try {
         addItems: JSON.stringify(S.addItems[S.tree] || {}),
         on: Array.from(document.querySelectorAll("#listWrap .row.on")).map((r) => r.textContent.replace(/\s+/g, " ").trim()),
         off: document.querySelectorAll("#listWrap .row.off").length,
-        head: (Array.from(document.querySelectorAll("#listWrap .group h3")).map((h) => h.textContent).filter((t) => /可开启/.test(t))[0] || ""),
+        head: (Array.from(document.querySelectorAll("#listWrap .groupHead")).map((h) => h.textContent).filter((t) => /可添加/.test(t))[0] || ""),
       };
     });
     const before = await listSnap();
-    check("区块标题写明「已启用 n / 未启用 m」",
-      /可开启的控件 · 已启用 \d+ \/ 未启用 \d+/.test(before.head), before.head);
+    check("可添加区块标题显示候选数",
+      before.head === "可添加 · "+before.off, before.head);
     const pick = await page.evaluate(() => {
       const btn = document.querySelector('#listWrap .row.off button[data-act="enable"]');
       if (!btn) return null;
@@ -934,7 +936,7 @@ try {
     return { text: el.valueSource.text, before: S.elementBounds("dateSeparator") };
   });
   if (sep) {
-    // 分隔符的字符/黑白控件已移除（由固件绘制、没有自己的 config 键）
+    // 分隔符的字符/黑白控件已移除（缺少独立贴图）
     const sepPanel = await page.evaluate(() => {
       const S = window.CorosFaceStudio;
       S.select(["dateSeparator"]);
@@ -944,9 +946,9 @@ try {
                hasChar: !!Array.from(document.querySelectorAll("#propsWrap input[type=text]")).find((n) => n.maxLength === 2 || n.value === "/"),
                hasOpacity: /不透明度/.test(text), hasRotation: /旋转/.test(text), hasTracking: /字距/.test(text) };
     });
-    check("日期分隔符：字符/黑白控件已移除，面板给出原因（由固件绘制，没有自己的键）",
+    check("日期分隔符：字符/黑白控件已移除，面板给出原因（未识别到独立贴图）",
       sepPanel.btns.length === 0 && !sepPanel.hasChar && !sepPanel.hasOpacity && !sepPanel.hasRotation && !sepPanel.hasTracking
-        && /固件绘制|没有自己的键/.test(sepPanel.text),
+        && /未识别到独立贴图，隐藏仅影响预览/.test(sepPanel.text),
       sepPanel.btns.join(" ") + " | " + sepPanel.text.replace(/\s+/g, " ").slice(0, 120));
   }
 

@@ -1,0 +1,5 @@
+# 日照金山
+
+工作室示例背景 `studio/summit.jpg` 由内置 imagegen 生成。使用的提示词如下。
+
+Square full bleed fine art outdoor poster illustration, no lettering. A single imposing snow and ice covered Himalayan mountain, jagged summit just above center of image, bold graphic alpine screenprint. A glowing vermilion orange sun disk partially behind the peak, set against a rich saturated red-orange dusk sky that grades to dark oxblood at the very top. Intricate white-ivory snow ridges with orange alpenglow and ink black, deep midnight navy woodcut shadows, very detailed rocky textures, slightly distressed screenprinted paper grain. Bold dramatic diagonal ridge lines. Two small narrow wind-streaked wisps of cloud. Powerful iconic minimal adventure composition in a limited palette of poppy red, fiery orange, warm white, carbon black. Critical composition: mountain peaks and all the brightest snow in middle third, summit at 38% height. Bottom third from 68% down fades smoothly into solid near black empty shadow, blank for overlay. Top 12% very dark maroon. No text, no symbols, no UI, no watch, no border or circle framing, no people, no trees, no stars. Edge to edge square artwork.

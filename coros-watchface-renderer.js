@@ -634,52 +634,355 @@
     return Math.max(-0.35, Math.min(0.25, spacing || 0));
   }
 
-  var textCellCache = new Map();
+  // Use a single em size and baseline for the entire alphabet. Measuring the
+  // current character alone makes narrow digits and short weekday names jump.
+  var textCellCache = new Map(), metricCache = new Map();
+  function cacheGlyph(cache, key, item, limit) {
+    if (cache.size >= limit) cache.delete(cache.keys().next().value);
+    cache.set(key, item);
+    return item;
+  }
+  function textMetrics(ctx, prefix, family, tracking, text) {
+    var alphabet = /^[0-9]$/.test(text) || WEEKDAY_LABELS.includes(text) || MONTH_LABELS.includes(text);
+    var key = [prefix, family, tracking, alphabet ? "calendar" : text].join("|");
+    if (metricCache.has(key)) return metricCache.get(key);
+    ctx.font = prefix + "256px " + family;
+    setCanvasLetterSpacing(ctx, 256 * tracking);
+    var ascent = 0, descent = 0, advance = 0, glyphs = new Map();
+    var chars = alphabet ? Array.from(new Set("0123456789"+WEEKDAY_LABELS.join("")+MONTH_LABELS.join(""))) : [text];
+    chars.forEach(function (ch) {
+      var m = ctx.measureText(ch);
+      var left = m.actualBoundingBoxLeft || 0;
+      var right = m.actualBoundingBoxRight || m.width;
+      ascent = Math.max(ascent, m.actualBoundingBoxAscent || 0);
+      descent = Math.max(descent, m.actualBoundingBoxDescent || 0);
+      if (!alphabet || /[0-9]/.test(ch)) advance = Math.max(advance, left + right);
+      glyphs.set(ch, { offset: (left - right) / 2, width: left + right });
+    });
+    return cacheGlyph(metricCache, key, { ascent, descent, advance, glyphs }, 64);
+  }
 
-  /**
-   * Rasterises `text` into a canvas of exactly the template's glyph box so the
-   * font path and the sprite path share identical geometry.
-   */
-  function makeTextCell(text, width, height, style) {
-    var w = Math.max(1, Math.round(width));
-    var h = Math.max(1, Math.round(height));
-    var family = style.fontFamily || "";
-    var color = style.color || "#ffffff";
-    var weight = normalizeFontWeight(style.fontWeight);
-    var italic = style.fontStyle === "italic" ? "italic" : "normal";
-    var tracking = clampTracking(style.letterSpacing);
-    var key = [text, w, h, family, color, weight, italic, tracking].join("|");
-    var cached = textCellCache.get(key);
-    if (cached) return cached;
+  // A template can reuse the same bitmap at 240, 260 and 280. Custom type
+  // uses a common design cell, with one rounding step at the target size.
+  function customCellSize(font, scale, nativeCells) {
+    // Auto-aligned layouts use the native grid for advances and colon sizing.
+    var ref = nativeCells || font.autoAligned ? font.folder.files[0] : font.designCell || font.folder.files[0];
+    return { w: Math.max(1, Math.round(ref.width * scale)), h: Math.max(1, Math.round(ref.height * scale)) };
+  }
 
+  // One sprite is reused for both dashes in a missing control value.
+  function controlDash(w, h, color) {
     var canvas = document.createElement("canvas");
     canvas.width = w;
     canvas.height = h;
     var ctx = canvas.getContext("2d");
-    ctx.textBaseline = "alphabetic";
-    ctx.fillStyle = color;
-    var fontSize = Math.max(5, Math.floor(h * 0.92));
-    var metrics;
-    for (; fontSize > 4; fontSize--) {
-      ctx.font = italic + " " + weight + " " + fontSize + "px " + quoteFontFamily(family);
-      setCanvasLetterSpacing(ctx, fontSize * tracking);
-      metrics = ctx.measureText(text);
-      var ascent = metrics.actualBoundingBoxAscent || 0;
-      var descent = metrics.actualBoundingBoxDescent || 0;
-      if (metrics.width <= w * 0.98 && ascent + descent <= h * 0.98) break;
-    }
-    ctx.font = italic + " " + weight + " " + fontSize + "px " + quoteFontFamily(family);
-    setCanvasLetterSpacing(ctx, fontSize * tracking);
-    metrics = ctx.measureText(text);
-    var inkLeft = Number.isFinite(metrics.actualBoundingBoxLeft) ? metrics.actualBoundingBoxLeft : 0;
-    var inkRight = Number.isFinite(metrics.actualBoundingBoxRight) ? metrics.actualBoundingBoxRight : metrics.width;
-    var inkWidth = Math.max(1, inkLeft + inkRight);
-    var ascent2 = metrics.actualBoundingBoxAscent || 0;
-    var descent2 = metrics.actualBoundingBoxDescent || 0;
-    ctx.fillText(text, (w - inkWidth) / 2 + inkLeft, (h - (ascent2 + descent2)) / 2 + ascent2);
-
-    textCellCache.set(key, canvas);
+    var thickness = Math.max(2, Math.round(h * .15));
+    var inset = Math.max(1, Math.round(w * .12));
+    ctx.fillStyle = color || "#FFFFFF";
+    ctx.fillRect(inset, Math.floor((h - thickness) / 2), w - 2 * inset, thickness);
     return canvas;
+  }
+
+  // Centre lines on an 800 x 1000 grid. The insets keep the outside bounds
+  // stable as the pen weight changes. A single atlas serves all four digits.
+  const blockDigits = [
+    "M122 122H678V878H122Z",
+    "M268 122H532V878",
+    "M122 122H678V500H122V878H678",
+    "M122 122H678V878H122M265 500H678",
+    "M122 122V532H678M678 122V878",
+    "M678 122H122V500H678V878H122",
+    "M678 122H122V878H678V500H122",
+    "M122 122H678V420L365 878",
+    "M122 122H678V878H122ZM122 500H678",
+    "M678 500H122V122H678V878H122"
+  ];
+  const softDigits = [
+    "M400 122C210 122 122 214 122 422V578C122 786 210 878 400 878S678 786 678 578V422C678 214 590 122 400 122Z",
+    "M260 263L515 122V878",
+    "M133 304C163 184 263 122 405 122C579 122 670 212 670 341C670 444 624 507 513 590L122 878H678",
+    "M139 246C183 164 285 122 403 122C560 122 652 189 652 312C652 432 552 487 386 487C568 487 678 540 678 670C678 803 569 878 396 878C257 878 163 825 122 733",
+    "M567 878V122H498L122 622H678",
+    "M636 122H183L143 479C207 425 297 397 404 397C574 397 678 489 678 634C678 783 569 878 396 878C261 878 167 833 122 745",
+    "M558 132C524 124 491 122 444 122C222 122 122 275 122 551C122 774 231 878 408 878C573 878 678 797 678 665C678 528 572 450 416 450C250 450 122 525 122 663",
+    "M122 122H678L291 878",
+    "M400 493C223 493 150 414 150 307C150 189 253 122 400 122S650 189 650 307C650 414 577 493 400 493C205 493 122 568 122 683C122 805 231 878 400 878S678 805 678 683C678 568 595 493 400 493Z",
+    "M242 868C276 876 309 878 356 878C578 878 678 725 678 449C678 226 569 122 392 122C227 122 122 203 122 335C122 472 228 550 384 550C550 550 678 475 678 337"
+  ];
+  const racingDigits = [
+    "M400 122Q122 122 122 335V665Q122 878 400 878T678 665V335Q678 122 400 122Z",
+    "M154 285L458 122H515V980",
+    "M122 366V320Q122 122 400 122T678 320V350Q678 420 563 500L122 810V878H784",
+    "M122 337Q122 122 400 122T678 310Q678 497 400 497H310H400Q678 497 678 688Q678 878 400 878T122 652",
+    "M536 982V122H474L122 596V643H784",
+    "M750 122H149V478Q260 429 418 429Q678 429 678 651T400 878Q122 878 122 679",
+    softDigits[6],
+    "M16 122H678V195L254 956",
+    softDigits[8],softDigits[9]
+  ];
+  // Filled outlines use a design space of 800 x 1000 with even-odd counters.
+  // The high-contrast face has tapered joins and ball terminals; the sports
+  // face uses a much smaller aperture and flat cuts on the baseline.
+  const didoneDigits = [
+    "M400 0C637 0 794 194 794 500S637 1000 400 1000 6 806 6 500 163 0 400 0ZM400 21C315 21 292 180 292 500S315 979 400 979 508 820 508 500 485 21 400 21Z",
+    "M117 209Q296 125 375 12H591V855Q591 964 719 971V988H139V971Q309 967 309 855V165Q227 207 117 231Z",
+    "M28 385C33 149 177 0 421 0 647 0 771 123 771 301 771 545 468 622 145 745H780L756 989H28V780C267 611 478 472 478 261C478 156 421 100 308 100 175 100 84 197 48 385Z",
+    "M55 321C62 112 212 0 426 0 626 0 765 93 765 239 765 369 646 444 483 463 676 473 792 560 792 709 792 902 610 1000 363 1000 136 1000 22 875 22 747 22 657 78 601 163 601 243 601 297 655 297 729 297 828 220 866 134 851 175 930 245 968 339 968 447 968 500 866 500 714 500 556 430 485 239 485V462C410 442 487 391 487 247 487 139 422 81 324 81 190 81 108 166 76 321Z",
+    "M13 691L481 12H685V673H790V776H685V989H416V776H13ZM66 673H416V166Z",
+    "M110 12H755L719 230H112L89 451C153 388 246 348 389 348 630 348 783 469 783 667 783 876 599 1000 367 1000 152 1000 31 883 31 752 31 673 86 617 165 617 245 617 296 672 296 745 296 832 224 881 140 858 176 933 245 972 339 972 441 972 495 880 495 694 495 516 431 423 285 423 205 423 127 456 76 510L50 507Z",
+    "M723 0C428 72 317 262 298 547 323 444 385 378 525 378 695 378 786 503 786 668 786 886 624 1000 398 1000 140 1000 10 805 10 565 10 222 310 0 723 0ZM392 429C323 429 294 549 294 687 294 891 327 979 399 979 474 979 510 892 510 688 510 522 475 429 392 429Z",
+    "M23 12H778V62C547 372 470 681 474 989H146C157 676 381 465 610 251H128Q64 251 34 343H13Z",
+    "M239 480C88 416 48 332 48 238 48 92 193 0 415 0 636 0 746 112 746 224 746 333 669 402 562 440 713 512 785 589 785 718 785 902 617 1000 388 1000 155 1000 14 899 14 754 14 630 103 542 239 480ZM526 423C578 393 602 325 602 230 602 94 535 23 415 23 316 23 245 64 245 146 245 244 314 319 526 423ZM270 497C202 546 174 611 174 751 174 899 252 976 395 976 506 976 575 914 575 825 575 695 439 595 270 497Z",
+    "M77 1000C372 928 483 738 502 453 477 556 415 622 275 622 105 622 14 497 14 332 14 114 176 0 402 0 660 0 790 195 790 435 790 778 490 1000 77 1000ZM408 571C477 571 506 451 506 313 506 109 473 21 401 21 326 21 290 108 290 312 290 478 325 571 408 571Z"
+  ];
+  const trackDigits = [
+    "M400 0C665 0 794 191 794 500S665 1000 400 1000 6 809 6 500 135 0 400 0ZM400 237C327 237 305 328 305 500S327 763 400 763 495 672 495 500 473 237 400 237Z",
+    "M119 14H613V986H310V241H119Z",
+    "M26 369C26 128 168 0 407 0 651 0 778 138 778 337 778 483 718 563 570 690L503 748H770V986H23V791L375 463C450 392 477 353 477 302 477 254 448 225 397 225 340 225 313 265 313 369Z",
+    "M37 314C45 104 182 0 410 0 627 0 763 98 763 272 763 374 700 449 614 477 724 501 784 587 784 706 784 883 638 1000 394 1000 160 1000 15 890 15 663H304Q310 775 402 775 487 775 487 687 487 595 375 595H295V387H380Q470 387 470 301 470 222 397 222 320 222 319 314Z",
+    "M3 594L361 14H689V573H791V791H689V986H411V791H3ZM255 573H421V291Z",
+    "M74 14H735V241H300L291 369Q353 321 464 321C650 321 781 444 781 645 781 877 637 1000 396 1000 178 1000 28 888 17 693H310Q319 783 399 783 491 783 491 656 491 543 401 543 337 543 314 594H29Z",
+    "M667 14L418 357C600 307 784 434 784 637 784 863 624 1000 397 1000 164 1000 12 852 12 641 12 493 77 380 166 247L328 14ZM398 541C335 541 298 584 298 665S335 781 398 781 500 743 500 665 462 541 398 541Z",
+    "M33 14H780V220L438 986H105L456 251H33Z",
+    "M400 0C622 0 759 107 759 279Q759 399 649 469 785 540 785 704C785 893 625 1000 400 1000S15 893 15 704Q15 540 151 469 41 399 41 279C41 107 178 0 400 0ZM400 204C343 204 316 238 316 301S343 397 400 397 484 364 484 301 457 204 400 204ZM400 582C334 582 301 620 301 689S334 796 400 796 499 758 499 689 466 582 400 582Z",
+    "M133 986L382 643C200 693 16 566 16 363 16 137 176 0 403 0 636 0 788 148 788 359 788 507 723 620 634 753L472 986ZM402 459C465 459 502 416 502 335S465 219 402 219 300 257 300 335 338 459 402 459Z"
+  ];
+  const bevelDigits = [
+    "M290 122H566L678 234V710L510 878H234L122 766V290ZM140 676L660 324",
+    "M173 256L370 122H485V878M160 878H704",
+    "M122 283V235L235 122H570L678 230V368L544 502H258L122 638V878H678",
+    "M122 122H678V355L534 499 678 643V770L570 878H122M255 499H534",
+    "M122 122V454L210 542H678M549 122V878",
+    "M678 122H122V493H565L678 606V770L570 878H122",
+    "M598 122H310L122 310V763L237 878H573L678 773V589L573 484H143",
+    "M122 122H678V331L284 878",
+    "M240 122H560L678 240V386L563 500 678 614V760L560 878H240L122 760V614L237 500 122 386V240ZM237 500H563",
+    "M202 878H490L678 690V237L563 122H227L122 227V411L227 516H657"
+  ];
+  const posterDigits = [
+    "M400 0C660 0 789 169 789 500S660 1000 400 1000 11 831 11 500 140 0 400 0ZM400 195C285 195 261 320 261 500S285 805 400 805 539 680 539 500 515 195 400 195Z",
+    "M90 185L377 16H599V984H345V273L90 420Z",
+    "M28 344C28 116 183 0 407 0 621 0 766 118 766 319 766 456 700 534 579 632L399 772H771V983H27V795L384 484C474 406 508 370 508 304Q508 196 398 196 276 196 276 344Z",
+    trackDigits[3],trackDigits[4],trackDigits[5],trackDigits[6],trackDigits[7],trackDigits[8],trackDigits[9]
+  ];
+  const capsuleDigits = [
+    "M400 122Q122 122 122 340V660Q122 878 400 878T678 660V340Q678 122 400 122Z",
+    "M222 122H490V878",
+    "M122 122H493Q678 122 678 310T493 500H307Q122 500 122 690V878H678",
+    "M122 122H480Q678 122 678 311T480 500H296M480 500Q678 500 678 689T480 878H122",
+    "M122 122V315Q122 506 314 506H678M678 122V878",
+    "M678 122H122V500H487Q678 500 678 689T487 878H122",
+    "M678 122H332Q122 122 122 339V692Q122 878 310 878H496Q678 878 678 689T496 500H122",
+    "M122 122H678V347Q678 510 540 606L176 878",
+    "M310 500Q122 500 122 310T310 122H490Q678 122 678 310T490 500H310Q122 500 122 689T310 878H490Q678 878 678 689T490 500",
+    "M122 878H468Q678 878 678 661V308Q678 122 490 122H304Q122 122 122 311T304 500H678"
+  ];
+  const dialFonts = {
+    "工坊胶囊":{paths:capsuleDigits,x:.84,y:.64},
+    "工坊拼片":{paths:posterDigits,x:.93,y:.63,filled:true,mosaic:true},
+    "工坊墨韵":{paths:didoneDigits,x:.91,y:.62,filled:true,fine:true},
+    "工坊飞驰":{paths:trackDigits,x:.86,y:.65,filled:true},
+    "工坊铅印":{paths:posterDigits,x:.88,y:.62,filled:true},
+    "工坊棱角":{paths:bevelDigits,x:.91,y:.62},
+    "工坊方圆":{paths:blockDigits,x:.89,y:.62},
+    "工坊柔圆":{paths:softDigits,x:.78,y:.63},
+    "工坊竞速":{paths:racingDigits,x:.64,y:.71,flat:true},
+    "工坊轮廓":{paths:blockDigits,x:.89,y:.62,hollow:true}
+  };
+  function paintDialDigit(ctx, face, digit, w, h, style) {
+    const weight=normalizeFontWeight(style.fontWeight);
+    const stroke=72+(weight-300)*(face.paths===softDigits ? .30 : .34);
+    const shape=new Path2D(face.paths[digit]);
+    ctx.save();
+    ctx.translate(w/2,h/2);
+    const slant=style.fontStyle==="italic" ? .11 : 0;
+    if(face.filled){
+      ctx.transform((face.x-slant)*w/800,0,-slant*w/1000,face.y*h/1000,0,0);
+      ctx.translate(-400,-500);
+      ctx.fillStyle=ctx.strokeStyle=style.color||"#ffffff";
+      ctx.fill(shape,"evenodd");
+      // Keep hairlines intact on a 240 px screen, including at lighter weights.
+      const adjustment=face.fine ? (weight-700)*.035+(face.small?46:14) : (weight-700)*.24;
+      if(adjustment){
+        ctx.lineWidth=Math.abs(adjustment);
+        ctx.lineJoin="round";
+        if(adjustment<0)ctx.globalCompositeOperation="destination-out";
+        ctx.stroke(shape);
+      }
+      if(face.mosaic&&!face.small){
+        // The watch tints one bitmap per number. Alpha gives each plane a
+        // separate tone without baking a fixed time or a second colour.
+        ctx.globalCompositeOperation="destination-out";
+        ctx.globalAlpha=.36;
+        ctx.fill(new Path2D("M-50 -50H850V288L-50 714Z"));
+        ctx.globalAlpha=.29;
+        ctx.fillRect(400,-50,500,1100);
+      }
+      ctx.restore();
+      return;
+    }
+    ctx.transform((face.x-slant)*w/(556+stroke),0,-slant*w/(756+stroke),face.y*h/(756+stroke),0,0);
+    ctx.translate(-400,-500);
+    ctx.strokeStyle=style.color||"#ffffff";
+    ctx.lineCap=face.flat?"butt":"round";ctx.lineJoin=face.flat?"bevel":"round";ctx.lineWidth=stroke;
+    ctx.stroke(shape);
+    if(face.hollow){
+      ctx.globalCompositeOperation="destination-out";
+      ctx.lineWidth=stroke*.68;
+      ctx.stroke(shape);
+    }
+    ctx.restore();
+  }
+
+  // Native weekday sprites are complete three-letter words. Draw them on the
+  // same grid as the figures, with extra room at tight joins on M, W and R.
+  const dayLetters={
+    M:"M122 878V122L400 510 678 122V878",
+    O:blockDigits[0], N:"M122 878V122L678 878V122",
+    T:"M122 122H678M400 122V878", U:"M122 122V878H678V122",
+    E:"M678 122H122V878H678M122 500H552",
+    W:"M122 122V878L400 550 678 878V122",
+    D:"M122 122H510L678 286V714L510 878H122Z",
+    H:"M122 122V878M678 122V878M122 500H678",
+    F:"M122 878V122H678M122 500H550",
+    R:"M122 878V122H678V500H122M374 500L678 878",
+    I:"M400 122V878M208 122H592M208 878H592",
+    S:blockDigits[5], A:"M122 878V122H678V878M122 526H678"
+  };
+  function paintSmallDialText(ctx,face,text,w,h,style){
+    const step=w/text.length;
+    // Fine double strokes merge at 240 px. Keep the same silhouette in solid ink.
+    const small={...face,x:.86,y:.64,small:true,hollow:false};
+    if(text.length===1){
+      const fontWeight=Math.max(500,Math.min(700,style.fontWeight||600));
+      paintDialDigit(ctx,small,Number(text),w,h,{...style,fontWeight});
+      return;
+    }
+    if(face.filled){
+      const serif=face.fine;
+      ctx.font=(style.fontStyle==="italic"?"italic ":"")+"bold 128px "+(serif?"Georgia,serif":"Arial,sans-serif");
+      ctx.fillStyle=style.color||"#ffffff";
+      const m=ctx.measureText(text);
+      const width=m.actualBoundingBoxLeft+m.actualBoundingBoxRight;
+      ctx.translate(w*.03,h*.18);
+      ctx.scale(w*.94/width,h*.64/(m.actualBoundingBoxAscent+m.actualBoundingBoxDescent));
+      ctx.fillText(text,m.actualBoundingBoxLeft,m.actualBoundingBoxAscent);
+      return;
+    }
+    const letters={...small,paths:dayLetters};
+    const weight=Math.min(600,style.fontWeight||600);
+    for(const ch of text){
+      paintDialDigit(ctx,letters,ch,step,h,{...style,fontWeight:weight});
+      ctx.translate(step,0);
+    }
+  }
+
+  // Fixed slots cannot kern adjacent digits on the watch. A wider foot
+  // keeps the 1 on the same optical grid as 0–9 without widening its stem.
+  const tabularSarasa = "Sarasa Mono SC · 等宽";
+  function drawTabularOne(ctx, width, height, style) {
+    const weight = normalizeFontWeight(style.fontWeight);
+    const stem = .045 + (weight - 100) * .00018;
+    // The stem and foot share the same axis at every weight and resolution.
+    const right = stem/2, left = -right, foot = .26;
+    const slant = style.fontStyle === "italic" ? .12 : 0;
+    ctx.save();
+    const cap = Math.min(.666*height, 1.2*width);
+    // Retain the previous foot's optical centre, aligned to the pixel grid.
+    ctx.translate(width/2 + Math.round(.009*cap), height/2);
+    ctx.transform(cap,0,-slant*cap,cap,0,0);
+    ctx.beginPath();
+    ctx.moveTo(-foot,.5);
+    ctx.lineTo(-foot,.5-stem*.89);
+    ctx.lineTo(left,.5-stem*.89);
+    ctx.lineTo(left,-.5+stem*1.18);
+    ctx.lineTo(-.17,-.30+stem*.69);
+    ctx.lineTo(-.25,-.30);
+    ctx.lineTo(left,-.50);
+    ctx.lineTo(right,-.50);
+    ctx.lineTo(right,.5-stem*.89);
+    ctx.lineTo(foot,.5-stem*.89);
+    ctx.lineTo(foot,.5);
+    ctx.closePath();
+    ctx.fillStyle=style.color||"#ffffff";
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function makeTextCell(text, width, height, style, font) {
+    var w = Math.max(1, Math.round(width)), h = Math.max(1, Math.round(height));
+    var tabular = style.fontFamily === tabularSarasa;
+    var family = quoteFontFamily(tabular ? "Sarasa Mono SC" : style.fontFamily);
+    var color = style.color || "#ffffff";
+    var prefix = (style.fontStyle === "italic" ? "italic " : "normal ") + normalizeFontWeight(style.fontWeight) + " ";
+    var tracking = clampTracking(style.letterSpacing);
+    var density = Math.max(1, Math.min(8, Math.ceil(style.screenDensity || 1), Math.floor(1280/Math.max(w,h))));
+    var inkH = font?.autoAligned ? Math.min(h,font.designCell.height*(style.scale||1)) : h;
+    var inkW = font?.fixedTime ? .70 : .88;
+    var key = [text, w, h, style.fontFamily, color, prefix, tracking, density, inkH, inkW].join("|");
+    if (textCellCache.has(key)) return textCellCache.get(key);
+
+    var canvas = document.createElement("canvas");
+    canvas.width = w * density;
+    canvas.height = h * density;
+    var ctx = canvas.getContext("2d");
+    if (font?.fixedTime && tabular && text==="1") {
+      ctx.scale(density,density);
+      drawTabularOne(ctx,w,h,style);
+      return cacheGlyph(textCellCache,key,canvas,128);
+    }
+    if (Object.hasOwn(dialFonts,style.fontFamily) && (/^[0-9]$/.test(text)||WEEKDAY_LABELS.includes(text))) {
+      ctx.scale(density,density);
+      const face=dialFonts[style.fontFamily];
+      if(font?.fixedTime)paintDialDigit(ctx,face,Number(text),w,h,style);
+      else paintSmallDialText(ctx,face,text,w,h,style);
+      return cacheGlyph(textCellCache,key,canvas,128);
+    }
+    var line = textMetrics(ctx, prefix, family, tracking, text);
+    var letters = line.glyphs.has(text) ? [text] : Array.from(text);
+    var step = w / letters.length;
+    var factor = Math.min(0.68 * inkH / Math.max(1, line.ascent + line.descent),
+                          inkW * step / Math.max(1, line.advance));
+    // Supersample tiny bitmap cells. The editor can render at screen density
+    // while PNG export and its verification always use the exact native grid.
+    var aa = canvas.height < 96 ? 4 : 1;
+    var surface = canvas;
+    if (aa > 1) {
+      surface = document.createElement("canvas");
+      surface.width = canvas.width * aa;
+      surface.height = canvas.height * aa;
+    }
+    var pen = surface.getContext("2d");
+    pen.scale(aa * density, aa * density);
+    pen.font = prefix + (factor * 256) + "px " + family;
+    setCanvasLetterSpacing(pen, factor * 256 * tracking);
+    pen.textBaseline = "alphabetic";
+    pen.textRendering = "geometricPrecision";
+    pen.fillStyle = color;
+    letters.forEach(function(ch,i){
+      var glyph = line.glyphs.get(ch);
+      pen.save();
+      pen.translate((i + .5)*step, h / 2 + (line.ascent - line.descent)*factor/2);
+      // Wide calendar letters have the same cap height and pitch as the numbers.
+      // Sarasa Mono SC ends at Bold. Reserve space for the extra weight
+      // even on a full-width W.
+      var stroke = (tabular || style.fontFamily === "Sarasa Mono SC") && style.fontWeight >= 800
+        ? factor * 256 * (style.fontWeight >= 900 ? .06 : .04) : 0;
+      pen.scale(Math.min(1, .94*step/Math.max(.01, glyph.width*factor + stroke)), 1);
+      if (stroke) {
+        pen.lineWidth = stroke;
+        pen.lineJoin = "round";
+        pen.strokeStyle = color;
+        pen.strokeText(ch, glyph.offset * factor, 0);
+      }
+      pen.fillText(ch, glyph.offset * factor, 0);
+      pen.restore();
+    });
+    if (aa > 1) {
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(surface, 0, 0, canvas.width, canvas.height);
+    }
+    return cacheGlyph(textCellCache, key, canvas, 128);
   }
 
   /**
@@ -701,6 +1004,28 @@
     ctx.drawImage(image, 0, 0, cw, ch);
     bySize[key] = canvas;
     return canvas;
+  }
+
+  var overlayCache = new WeakMap();
+  function overlayInk(image) {
+    if (overlayCache.has(image)) return overlayCache.get(image);
+    var {width,height} = sourceSize(image);
+    var cv = document.createElement("canvas");
+    cv.width = width;
+    cv.height = height;
+    var ctx = cv.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    var data = ctx.getImageData(0,0,width,height).data;
+    var x = width, y = height, right = 0, bottom = 0;
+    for (var i=3; i<data.length; i+=4) {
+      if (!data[i]) continue;
+      var px = (i>>2)%width, py = Math.floor((i>>2)/width);
+      x=Math.min(x,px); y=Math.min(y,py);
+      right=Math.max(right,px+1); bottom=Math.max(bottom,py+1);
+    }
+    var box = {width,height,x,y,w:Math.max(0,right-x),h:Math.max(0,bottom-y)};
+    overlayCache.set(image,box);
+    return box;
   }
 
   /**
@@ -800,7 +1125,7 @@
       var key = runKeyOf(el);
       if (!key) continue;
       var st = styleOverrides[el.id] || {};
-      if (st.scale == null || Math.abs(st.scale - 1) < 1e-6) continue;
+      if (!st.fontFamily && (st.scale == null || Math.abs(st.scale - 1) < 1e-6)) continue;
       scaled[key] = true;
       // 组里放大倍数：冒号自己没有 scale，要继承整串的倍数（位置与尺寸都跟着）
       if (groupScale[key] == null) groupScale[key] = Number(st.scale);
@@ -852,6 +1177,13 @@
     if (!g) return none;
     var raw = (styleOverrides || {})[el.id] || {};
     var s = raw.scale == null ? (g.scale == null ? 1 : Number(g.scale)) : Number(raw.scale);
+    if (raw.fontFamily && el.kind === "timeDigit" && el.font && s > 0) {
+      var cell = customCellSize(el.font, s, raw.nativeCells), b = el.bounds;
+      return {
+        x: Math.round(g.x + (b.x + b.w / 2 - g.x) * s - cell.w / 2) - b.x,
+        y: Math.round(g.y + (b.y + b.h / 2 - g.y) * s - cell.h / 2) - b.y
+      };
+    }
     if (!isFinite(s) || Math.abs(s - 1) < 1e-6) return none;
     var k = 1 - s;
     // 取整：导出写回 config 的 {x,y} 是整数（formatPos 会 round），预览必须落在同一
@@ -911,7 +1243,8 @@
       return { x: cx - (b.w * s) / 2, y: cy - (b.h * s) / 2, w: b.w * s, h: b.h * s };
     }
     var sh = key && groups ? glyphGroupShift(el, groups, ov) : null;
-    return { x: b.x + (sh ? sh.x : 0), y: b.y + (sh ? sh.y : 0), w: b.w * s, h: b.h * s };
+    var cell = raw.fontFamily && el.kind === "timeDigit" && el.font ? customCellSize(el.font, s, raw.nativeCells) : null;
+    return { x: b.x + (sh ? sh.x : 0), y: b.y + (sh ? sh.y : 0), w: cell ? cell.w : b.w * s, h: cell ? cell.h : b.h * s };
   }
 
   /** 一份 {id: 画出来的矩形} + 分组表：选框、手柄、命中、框选、吸附、对齐、约束共用。 */
@@ -1245,7 +1578,10 @@
 
     var autoTimeLayout = opts.autoTimeLayout || "fit";
     var controlIconLayout = opts.controlIconLayout || "abut";
-    var drawDateSlash = opts.dateSlash !== false;
+    var lowerDown = pkg.info.o_template_id === "260515" &&
+      !["time_hour_icon","time_minute_icon","time_second_icon"].some(function(k){return config.get(k);});
+    var centerIcon = (config.get("time_center_polygon_icon1") || "").replace(/\\/g, "/");
+    var drawDateSlash = opts.dateSlash !== false && (!lowerDown || !!centerIcon);
 
     // Load every sprite + icon image for this tree once.  Elements afterwards
     // draw synchronously from this map.
@@ -1261,6 +1597,22 @@
         var image = img(file.path);
         return image ? { file: file, image: image } : null;
       }
+      var master = pkg.resolutions.reduce(function (a, b) { return a.width >= b.width ? a : b; });
+      function designCell(folder) {
+        var reference = findSpriteFolder(master, folder.folder);
+        if (!reference || !reference.files[0]) return folder.files[0];
+        var file = reference.files[0], width = file.width, height = file.height;
+        // Calendar labels share the date digits’ cap height even when the
+        // original weekday artwork uses a taller bitmap with extra padding.
+        if (folder.kind === "week" || folder.kind === "month") {
+          var date = findSpriteFolder(master, config.get("english_date_day_font"));
+          if (date && date.files[0]) {
+            width = date.files[0].width * 3;
+            height = date.files[0].height;
+          }
+        }
+        return { width: width * W / master.width, height: height * H / master.height };
+      }
       function fontFiles(folder) {
         if (!folder) return null;
         var entry = folder.files
@@ -1268,11 +1620,12 @@
             return img(f.path);
           })
           .filter(Boolean);
-        return entry.length ? { folder: folder, images: entry } : null;
+        return entry.length ? { folder: folder, images: entry, designCell: designCell(folder) } : null;
       }
 
       /* ---- fonts resolved from the config keys we care about ---- */
       var autoTimeFont = fontFiles(findSpriteFolder(resolution, config.get("autoalign_time_font")));
+      if (autoTimeFont) autoTimeFont.autoAligned = true;
       var autoTimeColon = (function () {
         var value = normalizeAssetPath(config.get("autoalign_time_colon_icon") || "");
         if (!value) return null;
@@ -1364,14 +1717,15 @@
        * bakes into the PNG), so preview and exported face agree by construction.
        * Without a font family the sprite is pre-scaled by the same shared helper.
        */
-      function glyphCell(image, text, glyphStyle) {
+      function glyphCell(image, text, glyphStyle, font) {
         var size = sourceSize(image);
         // 缩放的格子取整：导出的字形 PNG 只能是整数尺寸，预览用同样的整数才能在
         // 「烘焙放大」模式下逐像素对上（scale ≠ 1 时 32×1.3=41.6 → 42）。
         var w = Math.round(size.width * glyphStyle.scale);
         var h = Math.round(size.height * glyphStyle.scale);
         if (glyphStyle.fontFamily) {
-          return { image: makeTextCell(text, w, h, glyphStyle), w: w, h: h };
+          if (font) ({w, h} = customCellSize(font, glyphStyle.scale, glyphStyle.nativeCells));
+          return { image: makeTextCell(text, w, h, glyphStyle, font), w: w, h: h };
         }
         if (w !== size.width || h !== size.height) {
           return { image: scaleSpriteCell(image, w, h), w: w, h: h };
@@ -1382,14 +1736,14 @@
       function digitInfo(font, digit, glyphStyle) {
         var image = font.images[digit] || font.images[font.images.length - 1];
         if (!image) return null;
-        var cell = glyphCell(image, String(digit), glyphStyle);
+        var cell = glyphCell(image, String(digit), glyphStyle, font);
         return { image: cell.image, w: cell.w, h: cell.h, advance: cell.w };
       }
 
       function weekInfo(font, index, glyphStyle) {
         var image = font.images[index] || font.images[0];
         if (!image) return null;
-        return glyphCell(image, WEEKDAY_LABELS[index] || "DAY", glyphStyle);
+        return glyphCell(image, WEEKDAY_LABELS[index] || "DAY", glyphStyle, font);
       }
 
       /**
@@ -1433,7 +1787,8 @@
       }
 
       function styleOf(state, el) {
-        return applyStyle(el.style || {}, state.styleOverrides, el.id);
+        var style = applyStyle(el.style || {}, state.styleOverrides, el.id);
+        return state.screenDensity > 1 && style.fontFamily ? Object.assign({}, style, {screenDensity: state.screenDensity}) : style;
       }
 
       /* ---- 12.1 background (background_icon, cover-fit) ---------------- */
@@ -1526,6 +1881,7 @@
           var pos = parseConfigPos(config.get(d.posKey));
           var font = fontFiles(findSpriteFolder(resolution, config.get(d.fontKey)));
           if (!pos || !font) return;
+          font.fixedTime = true;
           var glyphSize = sourceSize(font.images[0]);
           var style = {
             fontFamily: "",
@@ -1876,9 +2232,9 @@
             var spriteIndex = corosMonthSpriteIndex(state.time.month - 1);
             var image = this.font.images[spriteIndex] || this.font.images[0];
             if (!image) return;
-            var size = sourceSize(image);
-            var w = size.width * st.scale;
-            var h = size.height * st.scale;
+            var cell = glyphCell(image, MONTH_LABELS[state.time.month - 1], st, this.font);
+            image = cell.image;
+            var w = cell.w, h = cell.h;
             var cx = (this.rect.x0 + this.rect.x1) / 2;
             var cy = (this.rect.y0 + this.rect.y1) / 2;
             ctx.drawImage(image, cx - w / 2, cy - h / 2, w, h);
@@ -1886,20 +2242,10 @@
         });
       }
 
-      /* ---- 12.9 synthesised date separator ---------------------------- */
-      // ORACLE / firmware: a separator between the month and day rects shows up
-      // in the official previews but exists in neither config.txt nor
-      // background.png (both background PNGs in both archives are 100%
-      // transparent, alpha max 0).  Its glyph is NOT config-derived and differs
-      // per face:
-      //   LOWER DOWN  -> a full-height slash `/`: ink x 456.0..474.4,
-      //                  y 722.4..764.8 (800px tree; 18.4 x 43.2 = 0.83 x rect
-      //                  height), centred on ((monthRect.x1+dayRect.x0)/2,
-      //                  mean of the two rect centre rows).
-      //   LARGE       -> a short mid-height dash: ink x 164.1..170.5,
-      //                  y 184.5..194.9 (280px tree; 6.7 x 10.6).
-      // Hence it is modelled as its own element with a settable glyph and ink
-      // height; the default reproduces LOWER DOWN.
+      // LOWER DOWN anchors its slash to the dial centre via a mostly
+      // transparent sprite. Moving the date does not move this artwork.
+      // Other faces without a known sprite retain the estimated separator.
+      var overlay = lowerDown && centerIcon === "icon/cen.png" && spriteFor("time_center_polygon_icon1");
       var dateSlashOpts =
         opts.dateSlash && typeof opts.dateSlash === "object" ? opts.dateSlash : {};
       var slashGlyph = dateSlashOpts.glyph || "/";
@@ -1914,21 +2260,21 @@
         var slashProbe = measureSlashInk(slashFamily, 100, slashGlyph);
         var slashFontPx = (100 * slashTargetH) / Math.max(1, slashProbe.height);
         var slashBoxW = (slashProbe.width * slashFontPx) / 100;
+        var slashBounds = {x:slashX-slashBoxW/2, y:slashY-slashTargetH/2, w:slashBoxW, h:slashTargetH};
+        if (overlay) {
+          var ink = overlayInk(overlay.image);
+          var anchor = parseConfigPos(config.get("time_center_pos")) || {x:W/2,y:H/2};
+          slashBounds = {x:Math.round(anchor.x-ink.width/2)+ink.x, y:Math.round(anchor.y-ink.height/2)+ink.y, w:ink.w, h:ink.h};
+        }
         push({
           id: elementId("dateSeparator"),
           label: "Date separator",
           kind: "dateSeparator",
           slashFontPx: slashFontPx,
-          bounds: {
-            x: slashX - slashBoxW / 2,
-            y: slashY - slashTargetH / 2,
-            w: slashBoxW,
-            h: slashTargetH
-          },
+          bounds: slashBounds,
           posKeys: [],
-          // Deliberately NOT the month/day rect keys: the firmware derives this
-          // separator from those rects, so writing them here would clobber the
-          // month and day elements.  `linkedKeys` is informational only.
+          // Never clear the month or day to hide the separator.
+          overlayKey: overlay ? "time_center_polygon_icon1" : null,
           rectKeys: [],
           linkedKeys: [monthPart.rectKey, dayPart.rectKey],
           fontKey: monthPart.fontKey,
@@ -1949,6 +2295,10 @@
           draw: function (ctx, state) {
             var st = styleOf(state, this);
             var b = this.bounds;
+            if (overlay) {
+              if (ink.w && ink.h) ctx.drawImage(overlay.image, ink.x, ink.y, ink.w, ink.h, b.x, b.y, b.w, b.h);
+              return;
+            }
             var size = b.h * this.slashRatio * (st.scale || 1);
             if (!(size > 0)) return;
             var k = size / Math.max(0.0001, this.slashFontPx);
@@ -2327,11 +2677,7 @@
       }
 
       /* ---- 12.14 analog hands + center overlays ------------------------ */
-      // ORACLE: LOWER DOWN configures `time_center_polygon_icon1=icon\cen.png`
-      // but leaves all three hand keys empty.  Its official preview shows no
-      // centre artwork, so the whole analog stack (hands *and* the two centre
-      // overlays that sit above them) is only emitted when at least one hand
-      // PNG is configured.
+      // LOWER DOWN uses its centre overlay for the date slash above.
       var center = parseConfigPos(config.get("time_center_pos")) || { x: W / 2, y: H / 2 };
       var hasHand =
         !!spriteFor("time_hour_icon") ||
@@ -2394,10 +2740,21 @@
       });
 
       /* ---- shared draw for rect-centred numeric runs ------------------- */
+      var sign = spriteFor("control_negative_sign_icon");
       function drawMetricElement(ctx, state) {
         var st = styleOf(state, this);
         var text = resolveValueString(this.valueSource, state.time, state.values);
         if (!text) return;
+        if (text === "--" && this.kind === "complication" && sign) {
+          var size = sourceSize(sign.image);
+          var custom = lowerDown && st.fontFamily;
+          var dash = custom ? controlDash(size.width, size.height, st.color) : sign.image;
+          var midX = Math.round(this.bounds.x + this.bounds.w/2);
+          var top = Math.round(this.bounds.y + (this.bounds.h-size.height)/2);
+          ctx.drawImage(dash, midX-size.width, top);
+          ctx.drawImage(dash, midX, top);
+          return;
+        }
         // A font family is applied per glyph cell by digitInfo -> glyphCell, so
         // the run layout (advances, centring) is unchanged and matches the
         // exported PNGs exactly.  Multi-part runs put the colon between the parts
@@ -2453,6 +2810,7 @@
         pkg: pkg
       });
       scene.images = images;
+      scene.lowerDown = lowerDown;
       // The `/` element needs the month/day rect when the editor moves it.
       elements.forEach(function (el) {
         if (el.kind === "dateSeparator") {
@@ -2568,8 +2926,8 @@
    * fitting / centring the preview uses.  The exporter bakes glyph PNGs with
    * this so the baked art matches what the studio previewed.
    */
-  function renderTextCell(text, w, h, style) {
-    return makeTextCell(text, w, h, style || {});
+  function renderTextCell(text, w, h, style, font) {
+    return makeTextCell(text, w, h, style || {}, font);
   }
 
   /* =========================================================================
@@ -2895,10 +3253,14 @@
     readZipIndex: readZipIndex,
     crc32: crc32,
     renderTextCell: renderTextCell,
+    dialFontNames: Object.keys(dialFonts),
+    tabularSarasa: tabularSarasa,
+    customCellSize: customCellSize,
     /** 精灵字形按 scale 放大（导出器烘焙同一张图，预览/手表才不会差几个像素）。 */
     scaleSpriteCell: scaleSpriteCell,
     /** 绝对定位字形组的整体缩放（宿主逐元素绘制时用；scene.draw 内部已处理）。 */
     fixedGlyphGroups: scaledGlyphGroups,
+    controlDash: controlDash,
     glyphGroupShift: glyphGroupShift,
     /** 界面几何的唯一口径：画出来的矩形（含整串位移与 style scale）+ 它的反解。 */
     paintedRect: paintedRect,

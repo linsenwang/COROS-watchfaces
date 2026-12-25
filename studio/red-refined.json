@@ -1,0 +1,14 @@
+{
+  "width": 800,
+  "preview": "calories",
+  "timeRow": {"x":0.5,"y":0.5,"pitch":0.225},
+  "layers": [
+    {"target":"time","style":{"scale":3.16}},
+    {"target":"metric:battery","dx":28,"style":{"scale":1.28}},
+    {"target":"complication:0","dx":-7},
+    {"target":"date","dy":-20,"style":{"scale":1.4031}},
+    {"target":"weekday","dx":-25},
+    {"target":"dateMonth","dx":31},
+    {"target":"dateDay","dx":46}
+  ]
+}

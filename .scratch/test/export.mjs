@@ -263,7 +263,7 @@ async function runCase(page, name) {
   if (name === "lower") {
     check("根 config.txt 被识别为 240 树的别名", dialog.alias === "watchface_240x240",
       `${dialog.alias} ratio=${dialog.aliasRatio}`);
-    check("对话框说明日期分隔符不可导出", /日期分隔符/.test(dialog.text));
+    check("对话框说明日期分隔符贴图的隐藏方式", /日期分隔符是固定位置的贴图/.test(dialog.text));
     check("对话框说明可改名 .dat 发送到 COROS", /\.dat/.test(dialog.text) && /发送到 COROS/.test(dialog.text));
   } else {
     check("编译固件表盘：对话框给出 .bin 警告",
@@ -620,7 +620,7 @@ try {
   if (clTargets.length) {
     let clOut = "";
     try {
-      clOut = execFileSync(process.execPath, ["--import", "./cl-hooks.mjs", "coroslink-check.mjs", ...clTargets], {
+      clOut = execFileSync(process.execPath, ["--experimental-transform-types", "--import", "./cl-hooks.mjs", "coroslink-check.mjs", ...clTargets], {
         cwd: __dirname, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"]
       });
     } catch (e) {

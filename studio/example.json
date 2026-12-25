@@ -1,0 +1,9 @@
+{
+  "width": 800,
+  "preview": "heartRate",
+  "background": {"mode":"gradient","from":"#020003","to":"#690011","angle":180},
+  "layers": [
+    {"target":"time","dy":-8,"spacing":-1},
+    {"target":"complication:0","style":{"color":"#FFD69F"}}
+  ]
+}

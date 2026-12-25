@@ -21,7 +21,6 @@
  */
 import path from "node:path";
 import fs from "node:fs";
-import { execFileSync } from "node:child_process";
 import puppeteer from "puppeteer-core";
 
 /* 所有测试触发的下载一律落到仓库内，绝不写进用户的 ~/Downloads。
@@ -48,32 +47,14 @@ console.log = function (...args) {
   return origLog(...args);
 };
 
-/* --------------------------------------------- 进程表里的残留 Chrome（兜底清理） --- */
-const PUPPETEER_PROFILE = /puppeteer_dev_chrome_profile|puppeteer_dev_profile/;
-function leftoverChromePids() {
-  const pids = [];
-  try {
-    const out = execFileSync("/bin/ps", ["-Ao", "pid=,command="], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
-    out.split("\n").forEach(function (line) {
-      const m = /^\s*(\d+)\s+(.*)$/.exec(line);
-      if (!m) return;
-      // 只杀 puppeteer 自己起的临时 profile，绝不碰用户自己的 Chrome
-      if (PUPPETEER_PROFILE.test(m[2]) && /Google Chrome|chromium/i.test(m[2])) pids.push(Number(m[1]));
-    });
-  } catch (e) { /* ps 失败就别管 */ }
-  return pids;
-}
+// 只清理当前测试启动的浏览器，避免中断其他编辑或测试会话。
 export function killLeftoverChrome(verbose) {
   let killed = [];
   for (const b of procs) {
     try {
       const p = b.process && b.process();
-      if (p && !p.killed) { p.kill("SIGKILL"); killed.push(p.pid); }
+      if (p && p.exitCode===null && !p.killed) { p.kill("SIGKILL"); killed.push(p.pid); }
     } catch (e) { /* 已经死了 */ }
-  }
-  const leftovers = leftoverChromePids();
-  for (const pid of leftovers) {
-    try { process.kill(pid, "SIGKILL"); killed.push(pid); } catch (e) { /* 已经死了 */ }
   }
   if (verbose && killed.length) origLog("[看门狗] 清掉残留浏览器进程：" + killed.join(", "));
   return killed;
@@ -99,7 +80,7 @@ export function trackBrowser(browser, ms = 20000) {
         console.error(`[看门狗] browser.close() 超过 ${ms}ms 未返回 → SIGKILL 子进程`);
         try {
           const p = browser.process();
-          if (p && !p.killed) p.kill("SIGKILL");
+          if (p && p.exitCode===null && !p.killed) p.kill("SIGKILL");
         } catch (e) { /* 忽略 */ }
       }
       return r;
@@ -172,6 +153,8 @@ export function installWatchdog(seconds = DEFAULT_SECONDS, label) {
       if (timer) { clearTimeout(timer); timer = null; }
       killLeftoverChrome(false);
       process.exitCode = code || 0;
+      // Allow synchronous result reports to finish even if Chrome left a port open.
+      setTimeout(() => process.exit(process.exitCode), 250).unref();
       return process.exitCode;
     }
   };
@@ -193,7 +176,7 @@ export async function closeBrowser(browser, ms = 20000) {
       console.error(`[看门狗] browser.close() 超过 ${ms}ms 未返回 → SIGKILL 子进程`);
       try {
         const p = browser.process && browser.process();
-        if (p && !p.killed) p.kill("SIGKILL");
+        if (p && p.exitCode===null && !p.killed) p.kill("SIGKILL");
       } catch (e) { /* 忽略 */ }
     }
   } finally {

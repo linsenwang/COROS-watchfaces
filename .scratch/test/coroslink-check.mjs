@@ -71,7 +71,7 @@ globalThis.require = function (id) {
   return req(id);
 };
 
-const SERVICE = "file:///Users/yangqian/Downloads/CorosLink/electron/corosWatchfaceService.ts";
+const SERVICE = new URL("../../CorosLink/electron/corosWatchfaceService.ts",import.meta.url).href;
 
 const targets = process.argv.slice(2);
 if (!targets.length) {

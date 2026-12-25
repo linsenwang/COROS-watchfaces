@@ -25,10 +25,10 @@ import { pageZipGate } from "./zipgate.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..", "..");
-const OUT = path.join(__dirname, "out", "export");
+const OUT = path.join(__dirname, "out", "scalebake");
 const SHOTS = path.join(__dirname, "out", "studio");
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const BUNDLE = "/Users/yangqian/Downloads/LOWER DOWN.zip";
+const BUNDLE = path.join(ROOT,"LOWER DOWN.zip");
 const LOWER = path.join(ROOT, "LOWER DOWN-1e23bb3a.zip");
 const FREEZE = { hour: 8, minute: 35, second: 48, weekdayIndex: 1, month: 9, day: 8 };
 const IOU_BAR = 0.97;
@@ -107,6 +107,7 @@ try {
 
   const openStudio = async () => {
     await page.goto(fileUrl(path.join(ROOT, "coros-face-studio.html")), { waitUntil: "load" });
+    await page.evaluate(()=>window.CorosFaceStudio.ready);
     await page.evaluate(() => document.getElementById("exportModal").classList.remove("on"));
   };
   const freezeClock = () => page.evaluate((t) => {
@@ -225,8 +226,8 @@ try {
   check("对话框说明了当前用的是放大烘焙（并讲清固件按 PNG 尺寸排布、格子与布局一起改）",
     /放大烘焙/.test(rectA.plan.dialogText) && /固件是按每个字形 PNG 的尺寸排布的/.test(rectA.plan.dialogText),
     (rectA.plan.dialogText.match(/当前：[^。]*。[^。]*。/) || [""])[0].slice(0, 90));
-  check("不再把「字号缩放」列为无法导出（只剩日期分隔符）",
-    rectA.plan.unexportable.every((u) => /dateSeparator/.test(u)) && rectA.plan.unexportable.length === 2,
+  check("字号缩放和日期分隔符均可导出",
+    !rectA.plan.unexportable.length && rectA.plan.notes.some(n=>n.includes("已移除日期分隔符贴图")),
     JSON.stringify(rectA.plan.unexportable));
   check("说明里点名了放大烘焙的三件事（格子 + rect + 绝对定位组 + digit_one）",
     rectA.plan.notes.some((n) => /放大烘焙/.test(n) && /rect 的 W\/H/.test(n) && /绝对定位/.test(n) && /「1」步进/.test(n)),
@@ -325,7 +326,7 @@ try {
     console.log("\n      CorosLink 归档检查（字形格子变大后仍要被接受）：");
     let clOut = "";
     try {
-      clOut = String(execFileSync(process.execPath, ["--import", "./cl-hooks.mjs", "coroslink-check.mjs", zip, LOWER],
+      clOut = String(execFileSync(process.execPath, ["--experimental-transform-types","--import", "./cl-hooks.mjs", "coroslink-check.mjs", zip, LOWER],
         { cwd: __dirname, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }));
     } catch (e) { clOut = String(e.stdout || "") + String(e.stderr || e.message); }
     const shown = clOut.split("\n").filter((l) => !/MODULE_TYPELESS|Reparsing|To eliminate|trace-warnings/.test(l));
@@ -377,7 +378,7 @@ try {
   console.log("\n=== C. 原表盘 + 自动对齐时间字号 1.6×（digit_one 键） ===");
   await openStudio();
   await (await page.$("#fileInput")).uploadFile(LOWER);
-  await page.waitForFunction(() => !!window.CorosFaceStudio.state.scene && window.CorosFaceStudio.state.zipName.indexOf("LOWER") === 0, { timeout: 120000 });
+  await page.waitForFunction(() => !!window.CorosFaceStudio.state.scene && !window.CorosFaceStudio.state.sample && !!window.CorosFaceStudio.state.scene.element("autoTime"), { timeout: 120000 });
   await page.evaluate(() => {
     const S = window.CorosFaceStudio;
     Array.from(document.querySelectorAll("#treeChips .chip")).find((c) => c.title.indexOf("watchface_800x800") === 0).click();
@@ -438,7 +439,7 @@ try {
   console.log("\n=== D. 背景（两色渐变 / 导入图片）→ 导出按每棵树写 background.png ===");
   await openStudio();
   await (await page.$("#fileInput")).uploadFile(LOWER);
-  await page.waitForFunction(() => !!window.CorosFaceStudio.state.scene && window.CorosFaceStudio.state.zipName.indexOf("LOWER") === 0, { timeout: 120000 });
+  await page.waitForFunction(() => !!window.CorosFaceStudio.state.scene && !window.CorosFaceStudio.state.sample && !!window.CorosFaceStudio.state.scene.element("autoTime"), { timeout: 120000 });
   await page.evaluate(() => {
     const S = window.CorosFaceStudio;
     Array.from(document.querySelectorAll("#treeChips .chip")).find((c) => c.title.indexOf("watchface_800x800") === 0).click();
@@ -483,10 +484,11 @@ try {
     const imgMode = await page.evaluate(async () => {
       const S = window.CorosFaceStudio;
       S.state.bg = Object.assign({}, S.state.bg, { mode: "image" });
+      S.loadBgImage();
       window.CorosFaceStudio.render();
       return true;
     });
-    await new Promise((r) => setTimeout(r, 400));
+    await page.waitForFunction(()=>!!CorosFaceStudio.state.bgImage);
     const rectE = await runExport("2c-bg-image", true);
     console.log("      图片模式逐树 IoU：" + rectE.verify.trees.map((t) => `${t.dir}=${t.iou.toFixed(4)}`).join("  "));
     check("背景图片：导出后回读重渲染与预览一致（每棵树 IoU ≥ 0.97）",

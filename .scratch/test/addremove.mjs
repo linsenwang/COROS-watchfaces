@@ -295,7 +295,7 @@ try {
   console.log("\n=== CorosLink 归档检查 ===");
   let clOut = "";
   try {
-    clOut = String(execFileSync(process.execPath, ["--import", "./cl-hooks.mjs", "coroslink-check.mjs", artefact, LOWER],
+    clOut = String(execFileSync(process.execPath, ["--experimental-transform-types", "--import", "./cl-hooks.mjs", "coroslink-check.mjs", artefact, LOWER],
       { cwd: __dirname, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }));
   } catch (e) { clOut = String(e.stdout || "") + String(e.stderr || e.message); }
   const shown = clOut.split("\n").filter((l) => !/MODULE_TYPELESS|Reparsing|To eliminate|trace-warnings/.test(l));

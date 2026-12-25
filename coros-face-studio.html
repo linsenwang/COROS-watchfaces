@@ -3,224 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>COROS 表盘工作室</title>
+<title>COROS 表盘工坊</title>
+<link rel="stylesheet" href="studio/editor.css">
 <style>
-/* ==========================================================================
-   暗色界面。三栏：元素列表 / 画布 / 属性。
-   ========================================================================== */
-:root{
-  --bg:#14161a; --bg2:#1b1e24; --bg3:#22262e; --line:#2e333d; --line2:#3a4150;
-  --fg:#e7ebf2; --fg2:#9aa4b5; --fg3:#6b7488;
-  --accent:#4ea8ff; --accent2:#1d6fd0; --ok:#39c07a; --warn:#e0a33a; --danger:#e05a5a;
-  --handle:#4ea8ff;
-  --row:30px;
-}
-*{box-sizing:border-box}
-html,body{height:100%;margin:0}
-body{
-  background:var(--bg); color:var(--fg); overflow:hidden;
-  font:13px/1.5 -apple-system,"PingFang SC","Helvetica Neue",Helvetica,Arial,sans-serif;
-  -webkit-font-smoothing:antialiased;
-}
-button,input,select,textarea{font:inherit;color:inherit}
-::-webkit-scrollbar{width:10px;height:10px}
-::-webkit-scrollbar-thumb{background:#39404d;border-radius:5px}
-::-webkit-scrollbar-track{background:transparent}
-
-/* ---------- 布局 ---------- */
-#app{height:100vh;display:grid;grid-template-rows:auto 1fr;overflow:hidden}
-#main{display:grid;grid-template-columns:256px minmax(360px,1fr) 304px;min-height:0;overflow:hidden}
-#left,#right{background:var(--bg2);min-height:0;display:flex;flex-direction:column;overflow:hidden}
-#left{border-right:1px solid var(--line)}
-#right{border-left:1px solid var(--line)}
-#center{display:flex;flex-direction:column;min-height:0;min-width:0;background:var(--bg)}
-
-/* ---------- 顶栏 ---------- */
-#top{
-  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
-  padding:7px 10px;background:var(--bg2);border-bottom:1px solid var(--line);
-}
-#top .tbGroup{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;min-width:0}
-#top .tbRight{margin-left:auto}
-#top .brand{font-weight:600;letter-spacing:.3px;color:var(--fg);white-space:nowrap}
-#top .brand small{color:var(--fg3);font-weight:400;margin-left:6px}
-#top .btn{padding:5px 9px}
-#top .btn.sm{padding:3px 7px}
-.sep{width:1px;height:20px;background:var(--line2);flex:0 0 auto}
-.btn{
-  background:var(--bg3);border:1px solid var(--line2);border-radius:6px;
-  padding:5px 11px;cursor:pointer;white-space:nowrap;
-}
-.btn:hover{background:#2b313b;border-color:#4a5468}
-.btn:active{transform:translateY(1px)}
-.btn[disabled]{opacity:.45;cursor:not-allowed}
-.btn.primary{background:var(--accent2);border-color:#3b8ae0}
-.btn.primary:hover{background:#2a7fe4}
-.btn.icon{padding:5px 8px;min-width:30px;text-align:center}
-.btn.on{background:#2a3b52;border-color:var(--accent);color:#cfe6ff}
-.btn.sm{padding:3px 8px;font-size:12px}
-#faceMeta{display:flex;align-items:center;gap:10px;min-width:0}
-#faceName{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:230px}
-#treeName{color:var(--fg2);font:12px/1.5 ui-monospace,Menlo,monospace}
-.badge{
-  font-size:11px;padding:2px 7px;border-radius:20px;border:1px solid;
-  background:#2d2a1c;border-color:#5a4c22;color:#e8c97a;cursor:help;white-space:nowrap;
-}
-.badge.hidden{display:none}
-#treeChips{display:flex;gap:4px}
-.chip{
-  background:var(--bg3);border:1px solid var(--line2);border-radius:14px;
-  padding:3px 10px;font:12px/1.4 ui-monospace,Menlo,monospace;cursor:pointer;color:var(--fg2);
-}
-.chip:hover{border-color:#4a5468;color:var(--fg)}
-.chip.active{background:#2a3b52;border-color:var(--accent);color:#dcecff}
-.chip .dev{color:var(--ok);margin-left:3px}
-#clock{color:var(--fg2);font:12px/1.5 ui-monospace,Menlo,monospace;white-space:nowrap}
-#clock b{color:var(--fg);font-weight:600}
-
-/* ---------- 左栏 ---------- */
-.panelHead{
-  display:flex;align-items:center;gap:8px;padding:8px 10px;
-  border-bottom:1px solid var(--line);background:var(--bg2);position:sticky;top:0;z-index:2;
-}
-.panelHead h2{margin:0;font-size:12px;font-weight:600;color:var(--fg2);letter-spacing:.5px;text-transform:none}
-#search,input[type=text],input[type=number],input[type=search]{
-  background:#101216;border:1px solid var(--line2);border-radius:5px;padding:4px 7px;min-width:0;width:100%;
-}
-/* 原生 select 默认是浅色的，在暗色界面里很突兀 */
-select{
-  background:#101216;border:1px solid var(--line2);border-radius:5px;padding:4px 6px;
-  color:var(--fg);appearance:none;-webkit-appearance:none;
-  background-image:linear-gradient(45deg,transparent 50%,#8b95a8 50%),linear-gradient(135deg,#8b95a8 50%,transparent 50%);
-  background-position:calc(100% - 13px) 50%,calc(100% - 8px) 50%;
-  background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-right:24px;
-}
-select option{background:#161a20;color:var(--fg)}
-#search:focus,input:focus,select:focus{outline:none;border-color:var(--accent)}
-#listWrap{overflow:auto;flex:1;min-height:0;padding-bottom:16px}
-#alignBar{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:5px 8px;border-bottom:1px solid var(--line);background:#171a20}
-#alignBar .lbl{font-size:11px;color:var(--fg3);margin:0 2px}
-#alignBar .sep{width:1px;height:16px;background:var(--line);margin:0 3px}
-#alignBar .btn.sm{padding:2px 7px;min-width:26px}
-#alignBar .btn[disabled]{opacity:.35;cursor:not-allowed}
-#alignBar .rg{display:inline-flex;align-items:center;gap:3px;font-size:11px;color:var(--fg3)}
-#alignBar .rg input{padding:1px 4px}
-.group{margin-top:6px}
-.group>h3{
-  margin:0;padding:4px 10px;font-size:11px;font-weight:600;color:var(--fg3);
-  letter-spacing:.6px;position:sticky;top:0;background:var(--bg2);z-index:1;
-}
-.row{
-  display:flex;align-items:center;gap:6px;padding:5px 8px 5px 10px;cursor:pointer;
-  border-left:2px solid transparent;min-height:var(--row);
-}
-.row:hover{background:#222731}
-.row.sel{background:#22334a;border-left-color:var(--accent)}
-.row.hidden .rLabel{color:var(--fg3);text-decoration:line-through}
-/* 未启用（可开启）：灰显 + 虚线左边框，和「已隐藏」的删除线样式一眼可分 */
-.row.off{opacity:.55;border-left-style:dashed;border-left-color:#5a6472}
-.row.off .rLabel{color:var(--fg3)}
-.row.off .tag.off{color:var(--fg3);border:1px solid #454e5c;border-radius:3px;padding:0 4px}
-.row.off:hover{opacity:.9;background:#222731}
-.row.off .btn{padding:2px 8px;font-size:11px}
-/* 已启用（可开启的控件开着）：实线左边框 + 「关闭」，与未启用的虚线一眼可分 */
-.row.on{border-left-style:solid;border-left-color:#3fae6a}
-.row.on .tag.on{color:#7ee2a8;border:1px solid #2f6b47;border-radius:3px;padding:0 4px}
-.row.on .btn{padding:2px 8px;font-size:11px}
-.gHint{font-size:11px;color:var(--fg3);padding:2px 10px 6px;line-height:1.5}
-.row .kind{
-  flex:0 0 auto;font-size:10px;color:var(--fg3);background:#1a1e25;
-  border:1px solid var(--line);border-radius:4px;padding:1px 5px;min-width:34px;text-align:center;
-}
-.row .rLabel{flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.row .tag{font-size:10px;color:var(--warn);flex:0 0 auto}
-.row .tgl{
-  flex:0 0 auto;width:22px;height:22px;display:grid;place-items:center;border-radius:4px;
-  color:var(--fg3);cursor:pointer;border:1px solid transparent;background:none;padding:0;font-size:13px;
-  line-height:1;
-}
-.row .tgl:hover{background:#303743;color:var(--fg)}
-.row .tgl.act{color:#b9c6d8}
-.row .tgl.warn{color:var(--warn)}
-.empty{padding:20px 12px;color:var(--fg3);text-align:center;line-height:1.7}
-
-/* ---------- 画布区 ---------- */
-#canvasBar{
-  display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;
-  border-bottom:1px solid var(--line);background:var(--bg2);
-}
-#canvasBar .lbl{color:var(--fg3);font-size:12px}
-#viewport{
-  flex:1;min-height:0;overflow:auto;
-  /* 画布顶部对齐、水平居中：垂直居中的话，下面状态行文字换行（越界提示/约束提示出现）
-     会让 #viewport 变矮、画布被重新居中 —— 鼠标按着拖时画布自己动，手感就是"不跟手"。
-     顶部对齐后画布位置只由上面的 canvasBar 决定，手势期间一个像素都不会动。 */
-  display:grid;place-items:start center;position:relative;
-  background:
-    linear-gradient(#191c21,#191c21) padding-box,
-    repeating-conic-gradient(#1d2127 0% 25%, #171a1f 0% 50%) 0 0/24px 24px;
-}
-#stage{position:relative;flex:0 0 auto;line-height:0}
-#face,#overlay{display:block;position:relative}
-#overlay{position:absolute;inset:0;pointer-events:none}
-#stage.drop{outline:2px dashed var(--accent);outline-offset:4px}
-#status{
-  display:flex;align-items:center;flex-wrap:wrap;padding:5px 10px;
-  border-top:1px solid var(--line);background:var(--bg2);color:var(--fg2);
-  font:12px/1.6 ui-monospace,Menlo,monospace;min-height:28px;
-}
-/* 显式间距，避免各段挤在一起 */
-#status .st{margin-right:18px;white-space:nowrap}
-#status .k{color:var(--fg3);margin-right:5px}
-#status .v{color:var(--fg)}
-#status .ok{color:var(--ok)}
-#timeMachine{border-top:1px solid var(--line);background:var(--bg2);padding:6px 10px 8px}
-#timeMachine .tmRow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-#timeMachine .tmRow+.tmRow{margin-top:5px;padding-top:5px;border-top:1px dashed var(--line)}
-.tmItem{display:flex;align-items:center;gap:5px}
-.tmItem>label{color:var(--fg3);font-size:12px;min-width:26px}
-.tmItem input[type=range]{width:104px}
-.tmItem input[type=number]{width:52px}
-#liveDot{
-  width:8px;height:8px;border-radius:50%;background:var(--fg3);flex:0 0 auto;
-}
-#liveDot.on{background:var(--ok);box-shadow:0 0 6px var(--ok)}
-
-/* ---------- 右栏 ---------- */
-#propsWrap{overflow:auto;flex:1;min-height:0;padding:0 0 24px}
-.sect{border-bottom:1px solid var(--line);padding:9px 10px}
-.sect>h3{margin:0 0 8px;font-size:11px;font-weight:600;color:var(--fg3);letter-spacing:.5px}
-.field{display:grid;grid-template-columns:64px 1fr auto;align-items:center;gap:6px;margin-bottom:6px}
-.field>label{
-  color:var(--fg2);font-size:12px;cursor:ew-resize;user-select:none;white-space:nowrap;
-}
-.field>label.fixed{cursor:default}
-.field input[type=number]{width:100%}
-.field input[type=text]{width:100%}
-.field input[type=color]{
-  width:34px;height:24px;padding:0;border:1px solid var(--line2);border-radius:4px;background:#101216;
-}
-.pair{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-.pair .field{grid-template-columns:34px 1fr auto;margin-bottom:0}
-.pair .field>label{font-size:11px}
-.hint{color:var(--fg3);font-size:11.5px;line-height:1.6;margin:4px 0 0}
-.hint.warn{color:#d9b268}
-.hint.bad{color:#d98a8a}
-.slider{display:grid;grid-template-columns:64px 1fr 56px;align-items:center;gap:6px;margin-bottom:6px}
-.slider>label{color:var(--fg2);font-size:12px}
-.slider input[type=range]{width:100%}
-.row2{display:flex;gap:6px;flex-wrap:wrap}
-.chk{display:flex;align-items:center;gap:6px;margin-bottom:6px;cursor:pointer;user-select:none}
-.chk input{margin:0}
-#selHead{padding:8px 10px;border-bottom:1px solid var(--line);background:var(--bg2)}
-#selHead .t{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#selHead .s{color:var(--fg3);font:11px/1.5 ui-monospace,Menlo,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tabs{display:flex;gap:4px;margin-left:auto}
-.tabs .btn{padding:3px 9px;font-size:12px}
-
 /* ---------- 遮罩 / 弹窗 ---------- */
 #loader{
-  position:fixed;inset:0;background:rgba(12,14,17,.86);display:none;place-items:center;z-index:90;
+  position:fixed;inset:0;background:rgba(247,248,250,.92);display:none;place-items:center;z-index:90;
 }
 #loader.on{display:grid}
 #loader .box{text-align:center;color:var(--fg)}
@@ -244,11 +32,11 @@ select option{background:#161a20;color:var(--fg)}
 #modal td{padding:3px 6px;vertical-align:top;border-bottom:1px solid var(--line)}
 #modal td:first-child{white-space:nowrap;width:150px}
 #modal kbd{
-  background:#0e1014;border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;
+  background:var(--bg3);border:1px solid var(--line2);border-bottom-width:2px;border-radius:4px;
   padding:0 5px;font:11px/1.7 ui-monospace,Menlo,monospace;
 }
 /* 提示条放在右下角：不遮挡画布与时间机器 */
-#importModal,#bgModal{position:fixed;inset:0;background:rgba(10,12,15,.72);display:none;place-items:center;z-index:107}
+#importModal,#bgModal{position:fixed;inset:0;background:rgba(17,24,38,.38);display:none;place-items:center;z-index:107}
 #importModal.on,#bgModal.on{display:grid}
 #bgModal .card{background:var(--bg2);border:1px solid var(--line2);border-radius:10px;padding:16px 18px 0;
   width:min(560px,92vw);max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.5)}
@@ -257,17 +45,17 @@ select option{background:#161a20;color:var(--fg)}
 #bgModal h2{margin:0 0 4px;font-size:16px}
 #bgModal .field{align-items:center}
 #importModal .card.wide{background:var(--bg2);border:1px solid var(--line2);border-radius:10px;padding:16px 18px 0;
-  width:min(820px,94vw);max-height:86vh;display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.55)}
+  width:min(820px,94vw);max-height:86vh;display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.15)}
 #importModal #importBody{overflow:auto;flex:1;min-height:0}
 #importModal h2{margin:0 0 4px;font-size:16px}
 #importModal h3{margin:14px 0 6px;font-size:12px;color:var(--fg3);letter-spacing:.5px}
 #importModal #importActions{display:flex;gap:8px;padding:10px 0 14px;margin-top:8px;border-top:1px solid var(--line)}
-#addModal{position:fixed;inset:0;background:rgba(10,12,15,.72);display:none;place-items:center;z-index:106}
+#addModal{position:fixed;inset:0;background:rgba(17,24,38,.38);display:none;place-items:center;z-index:106}
 #addModal.on{display:grid}
 #addModal .card.wide{
   background:var(--bg2);border:1px solid var(--line2);border-radius:10px;
   padding:16px 18px 0;width:min(860px,94vw);max-height:86vh;
-  display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.55);
+  display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.15);
 }
 #addModal #addBody{overflow:auto;flex:1;min-height:0}
 #addModal h2{margin:0 0 4px;font-size:16px}
@@ -276,15 +64,15 @@ select option{background:#161a20;color:var(--fg)}
 #addModal .addRow .nm{flex:1 1 auto;min-width:0}
 #addModal .addRow .nm b{font-weight:600}
 #addModal .addRow .nm code{color:var(--fg3);font-size:11px;word-break:break-all;display:block}
-#addModal .addRow .why{color:#d98a8a;font-size:11.5px;flex:0 0 46%}
+#addModal .addRow .why{color:#ab2536;font-size:11.5px;flex:0 0 46%}
 #addModal .addRow .act{flex:0 0 auto}
 #addModal #addActions{display:flex;gap:8px;align-items:center;padding:10px 0 14px;margin-top:8px;border-top:1px solid var(--line);background:var(--bg2)}
-#exportModal{position:fixed;inset:0;background:rgba(10,12,15,.72);display:none;place-items:center;z-index:105;overflow:auto}
+#exportModal{position:fixed;inset:0;background:rgba(17,24,38,.38);display:none;place-items:center;z-index:105;overflow:auto}
 #exportModal.on{display:grid}
 #exportModal .card.wide{
   background:var(--bg2);border:1px solid var(--line2);border-radius:10px;
   padding:16px 18px 0;width:min(880px,94vw);max-height:88vh;
-  display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.55);
+  display:flex;flex-direction:column;box-shadow:0 18px 50px rgba(0,0,0,.15);
 }
 #exportModal #exportBody{overflow:auto;flex:1;min-height:0}
 #exportModal #exportActions{
@@ -294,26 +82,26 @@ select option{background:#161a20;color:var(--fg)}
 #exportModal h2{margin:0 0 4px;font-size:16px}
 #exportModal h3{margin:14px 0 6px;font-size:12px;color:var(--fg3);letter-spacing:.5px}
 #exportModal .sub{color:var(--fg3);font-size:12px;margin-bottom:10px}
-.exTree{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:6px;background:#181b21}
+.exTree{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:6px;background:var(--bg3)}
 .exTree .t{font:12px/1.6 ui-monospace,Menlo,monospace;color:var(--fg);display:flex;gap:10px;flex-wrap:wrap;align-items:baseline}
 .exTree .t b{font-weight:600}
 .exTree .sum{color:var(--fg2);font-size:12px;margin-top:3px}
 .exTree .keys{color:var(--fg3);font-size:11px;margin-top:3px;word-break:break-all}
 .chiplet{display:inline-block;font-size:11px;padding:1px 7px;border-radius:10px;border:1px solid var(--line2);color:var(--fg2);margin:0 4px 4px 0}
-.chiplet.g{border-color:#2c6b45;color:#7fd3a3}
-.chiplet.y{border-color:#6b5a2c;color:#e0be7a}
-.chiplet.r{border-color:#6b3030;color:#e08a8a}
+.chiplet.g{border-color:#2c6b45;color:#137855}
+.chiplet.y{border-color:#6b5a2c;color:#906309}
+.chiplet.r{border-color:#6b3030;color:#ab2536}
 .exList{margin:6px 0 0;padding-left:18px;color:var(--fg2);font-size:12px;line-height:1.75}
-.exList code{color:#cfd8e6;background:#11141a;border:1px solid var(--line);border-radius:3px;padding:0 4px;font-size:11px}
+.exList code{color:var(--fg2);background:var(--bg3);border:1px solid var(--line);border-radius:3px;padding:0 4px;font-size:11px}
 .verdict{font-size:13px;padding:8px 12px;border-radius:8px;margin-top:8px;border:1px solid}
-.verdict.ok{background:#14251c;border-color:#2c6b45;color:#8fe0b0}
-.verdict.bad{background:#2a1616;border-color:#7a3232;color:#f0a0a0}
+.verdict.ok{background:#e8faf0;border-color:#2c6b45;color:#116249}
+.verdict.bad{background:#fff0ee;border-color:#7a3232;color:#b41c25}
 table.exT{border-collapse:collapse;width:100%;font:12px/1.6 ui-monospace,Menlo,monospace;margin-top:4px}
 table.exT th,table.exT td{border-bottom:1px solid var(--line);padding:2px 6px;text-align:left}
 table.exT th{color:var(--fg3);font-weight:500}
 #toast{
   position:fixed;right:14px;bottom:14px;z-index:110;
-  background:#242a34;border:1px solid var(--line2);border-radius:8px;padding:8px 14px;
+  background:#23272e;color:white;border:0;border-radius:9px;padding:10px 16px;
   opacity:0;transition:opacity .18s;pointer-events:none;max-width:42vw;
   box-shadow:0 8px 24px rgba(0,0,0,.4);
 }
@@ -322,74 +110,105 @@ table.exT th{color:var(--fg3);font-weight:500}
 </head>
 <body>
 <div id="app">
-  <!-- ================= 顶栏 ================= -->
-  <header id="top">
-    <div class="tbGroup">
-      <span class="brand">COROS 表盘工作室</span>
-      <button class="btn primary" id="btnOpen">打开表盘</button>
-      <input type="file" id="fileInput" accept=".zip,.dat" style="display:none">
-      <div id="faceMeta">
-        <span id="faceName">未打开表盘</span>
-        <span id="treeName"></span>
-        <span class="badge hidden" id="badgeBin">含编译固件 (watchface.bin)</span>
-      </div>
-    </div>
-    <div class="tbGroup" id="treeChips"></div>
-    <div class="tbGroup tbRight">
-      <button class="btn on" id="btnLive">实时</button>
-      <button class="btn" id="btnNow">此刻</button>
-      <span id="clock">--:--:--</span>
-      <span class="sep"></span>
-      <button class="btn icon" id="btnUndo" title="撤销 (⌘Z)">↶</button>
-      <button class="btn icon" id="btnRedo" title="重做 (⇧⌘Z)">↷</button>
-      <span class="sep"></span>
-      <button class="btn" id="btnSave">保存工程</button>
-      <button class="btn" id="btnLoad" title="载入本工具的工程 JSON，或导入 CorosLink 的 coroslink-project.json（可同时选中配套的 .dat/.zip）">载入/导入工程</button>
-      <input type="file" id="projInput" accept=".json,.zip,.dat" multiple style="display:none">
-      <button class="btn sm primary" id="btnExport" title="导出可安装的表盘 ZIP">导出表盘…</button>
-      <button class="btn icon" id="btnHelp" title="快捷键与说明">?</button>
-    </div>
-  </header>
 
-  <div id="main">
-    <!-- ================= 左栏：元素 ================= -->
-    <aside id="left">
-      <div class="panelHead">
-        <h2>元素</h2>
-        <span id="selCount" style="color:var(--fg3);font-size:11px"></span>
-        <button class="btn sm" id="btnAdd" title="添加模板留空的元素（数值/控件/图标/指针/进度弧）">添加</button>
-      </div>
-      <div style="padding:6px 8px;border-bottom:1px solid var(--line)">
-        <input type="search" id="search" placeholder="筛选元素…" autocomplete="off">
-      </div>
-      <div id="listWrap"></div>
-    </aside>
-
-    <!-- ================= 中栏：画布 ================= -->
-    <section id="center">
-      <div id="canvasBar">
-        <span class="lbl">缩放</span>
-        <button class="btn sm" id="btnFit">适应</button>
-        <button class="btn sm" id="btn100">100%</button>
-        <button class="btn sm" id="btnZoomOut">−</button>
-        <button class="btn sm" id="btnZoomIn">+</button>
-        <span id="zoomVal" style="color:var(--fg2);min-width:44px;text-align:right">100%</span>
+<header id="top">
+  <img class="logo" src="COROS_Wearables_Logo.png" alt="COROS"><strong class="wordmark">表盘工坊</strong>
+  <span class="sep"></span>
+  <button id="btnDials" class="btn" data-icon="grid">款式</button>
+  <button class="btn" data-icon="folder" id="btnOpen" title="打开表盘或工程，也可一起拖入窗口">打开</button>
+  <input type=file hidden id="fileInput" multiple accept=".zip,.dat,.json">
+  <input type=file hidden id="projInput" multiple accept=".zip,.dat,.json">
+  <div id="faceMeta"><b id="faceName">未打开表盘</b><span id="treeName" hidden></span><span id="sampleTag" hidden>示例</span>
+  <span class="badge hidden" id="badgeBin">含编译固件 (watchface.bin)</span></div>
+  <div class="spacer"></div>
+  <button id="btnHelp" class="tool" title="快捷键与帮助" data-icon="help"></button>
+  <button id="btnSave" class="btn" data-icon="save" title="下载含原始表盘的工程文件 (⌘S)">保存工程</button>
+  <button id="btnExport" class="btn" data-icon="export">导出表盘</button>
+  <button id="btnUpload" class="btn primary" data-icon="upload" title="校验表盘并选择 COROS 机型">上传<span>到 COROS</span></button>
+</header>
+<div id="main">
+  <aside id="left">
+    <div class="panelHead"><h2>图层</h2><span id="selCount"></span><div class="spacer"></div>
+    <button class="btn sm" id="btnAdd" data-icon="plus">添加元素</button></div>
+    <div class="searchBox"><i data-icon="search"></i><input id="search" type="search" placeholder="搜索图层或数据" autocomplete="off"></div>
+    <div id="listWrap"></div>
+    <div class="library"><button id="demo" class="tool" title="浏览内置表盘" data-icon="mountain">打开示例</button>
+    <button id="btnLoad" class="tool" title="导入工作室或 CorosLink 工程，可同时选中 ZIP / DAT 和 JSON" data-icon="import">导入工程</button></div>
+  </aside>
+  <section id="center">
+    <div id="canvasBar">
+      <div id="treeChips"></div>
+      <div class="spacer"></div>
+      <div class="cluster zoom">
+        <button class="tool" id="btnZoomOut" data-icon="minus" title="缩小"></button>
+        <button class="tool" id="btn100" title="恢复 100%"><span id="zoomVal">100%</span></button>
+        <button class="tool" id="btnZoomIn" data-icon="plus" title="放大"></button>
         <span class="sep"></span>
-        <span class="lbl">底色</span>
-        <select id="backdrop">
+        <button class="tool" id="btnFit" data-icon="fit" title="适应窗口 (⌘0)"></button>
+      </div>
+    </div>
+    <div id="viewport"><div id="stage" tabindex="-1"><canvas id="face"></canvas><canvas id="overlay"></canvas></div></div>
+    <div id="dock">
+      <button class="tool on" id="pointer" title="选择与移动 (V)" data-icon="pointer"></button>
+      <button class="tool" id="pan" title="平移画布 (H) 或按住空格拖动" data-icon="hand"></button>
+      <span class="sep"></span>
+      <button class="tool" id="btnUndo" title="撤销 (⌘Z)" data-icon="undo"></button>
+      <button class="tool" id="btnRedo" title="重做 (⇧⌘Z)" data-icon="redo"></button>
+      <span class="sep"></span>
+      <button class="tool on" id="btnSnap" title="智能吸附 (按住 Option 暂停)" data-icon="snap"></button>
+      <button class="tool" id="btnGrid" title="参考线与安全区" data-icon="grid"></button>
+      <span class="sep"></span>
+      <button class="tool" id="preview" title="隐藏辅助线和选框 (P)" data-icon="play">预览</button>
+    </div>
+    <div class="bottom"><button class="tool" id="openTime" title="设置预览时间和数据"><span id="clock"></span><i data-icon="down"></i></button><div id="status"></div></div>
+  </section>
+  <aside id="right">
+    <div id="tabs"><button id="designTab" class="active">设计</button><button id="timeTab">预览数据</button></div>
+    <div id="design">
+      <div id="selHead"><div id="selTitle"></div><span id="selId"></span><button class="tool" id="deselect" data-icon="close" title="取消选择 (Esc)"></button></div>
+      <div id="dialTools">
+        <div class="sect" id="dialColors">
+          <h3>表盘配色<button class="tool" id="resetColors">恢复原配色</button></h3>
+          <div id="colorSets"></div>
+          <div id="colorFields"></div>
+        </div>
+        <details class="sect" open id="inspiration">
+          <summary>灵感系列</summary>
+          <div id="inspiredCards"></div>
+        </details>
+      </div>
+      <div id="propsWrap"></div>
+      <div id="workspace">
+        <div class="sect">
+          <h3>表盘背景 <button id="btnBg" class="tool" data-icon="sliders" title="自定义背景"></button></h3>
+          <div id="bgPreview"><div id="bgCaption"></div><button id="changeImage" class="btn sm" data-icon="image">更换图片</button></div>
+          <input id="imageInput" type="file" accept="image/*" hidden>
+          <div id="swatches"></div>
+        </div>
+        <details id="patternPanel" class="sect">
+          <summary>极简图案</summary>
+          <div id="patterns"></div>
+          <div id="patternSettings" hidden>
+            <div id="toneModes" class="toneModes"></div>
+            <div id="inks" class="inks"></div>
+            <div id="patternColors" class="patternColors"></div>
+          </div>
+        </details>
+        <div class="sect"><h3>画布设置</h3>
+          <div class="option">圆形裁切<button class="switch" id="btnCircle" aria-label="圆形裁切"></button></div>
+          <div class="option">预览隐藏图层<button class="switch" id="btnHidden" aria-label="预览隐藏图层"></button></div>
+          <label class="option">移动范围<select id="clampSel"><option value="off">不限制</option><option value="face">表盘内</option><option value="safe">安全区内</option></select></label>
+          <label class="option">预览底色        <select id="backdrop">
           <option value="artwork" id="backdropArtworkOpt" hidden>工程图片</option>
           <option value="white">白</option>
           <option value="black">黑</option>
           <option value="gray">灰</option>
           <option value="checker">透明棋盘</option>
         </select>
-        <span class="sep"></span>
-        <button class="btn sm" id="btnBg" title="背景：纯色 / 两色渐变 / 导入图片（导出时按每棵树的尺寸渲染成 background.png，可导出）">背景…</button>
-        <button class="btn sm on" id="btnCircle" title="默认裁掉圆外内容（手表真实边界）；关掉退回虚线参考圆">圆形遮罩</button>
-        <button class="btn sm" id="btnHidden">显示已隐藏</button>
+</label>
+        </div>
       </div>
-
-      <div id="alignBar">
+      <details id="layout" class="sect"><summary>对齐与分布</summary>      <div id="alignBar">
         <span class="lbl">对齐</span>
         <button class="btn sm" data-al="left" title="左对齐（选中元素的包围盒左边）">⇤</button>
         <button class="btn sm" data-al="hcenter" title="水平居中（选中包围盒）">↔</button>
@@ -418,29 +237,19 @@ table.exT th{color:var(--fg3);font-weight:500}
         <span class="rg"><label>半径</label><input type="number" id="rgR" step="1" style="width:64px"></span>
         <span class="rg"><label>起始</label><input type="number" id="rgA" step="15" value="-90" style="width:60px"><span class="sub">°</span></span>
         <button class="btn sm primary" id="rgRun">排布</button>
-        <span class="sep"></span>
-        <span class="lbl">约束在圆内</span>
-        <select id="clampSel">
-          <option value="off">关</option>
-          <option value="face">可视圆</option>
-          <option value="safe">安全区圆（内缩 10%）</option>
-        </select>
-        <span id="alignHint" class="sub"></span>
+        <div id="alignHint"></div></div></details>
+      <div class="sect" id="resolution">
+        <h3>多分辨率</h3><div class="option">同步布局更改<button id="syncSwitch" aria-label="同步布局更改" class="switch"></button></div>
+        <div class="hint" id="syncHint"></div><button id="syncBtn" class="btn">应用到其他分辨率</button>
       </div>
-
-      <div id="viewport">
-        <div id="stage">
-          <canvas id="face"></canvas>
-          <canvas id="overlay"></canvas>
-        </div>
-      </div>
-
-      <div id="status"></div>
-
-      <div id="timeMachine">
+    </div>
+    <div id="dataPanel" hidden>
+      <div class="sect"><h3>模拟时间<button id="btnNow" class="tool" data-icon="reset">此刻</button></h3>
+      <div class="option"><span id="tmLive"></span><span id="liveDot"></span><button class="switch" id="btnLive" aria-label="跟随本机时钟"></button></div></div>
+            <div id="timeMachine">
         <div class="tmRow">
-          <span id="liveDot"></span>
-          <span class="lbl" id="tmLive" style="color:var(--fg3);font-size:12px">实时</span>
+
+
           <span class="tmItem"><label>时</label><input type="range" id="tmHour" min="0" max="23" step="1"><input type="number" id="tmHourN" min="0" max="23"></span>
           <span class="tmItem"><label>分</label><input type="range" id="tmMin" min="0" max="59" step="1"><input type="number" id="tmMinN" min="0" max="59"></span>
           <span class="tmItem"><label>秒</label><input type="range" id="tmSec" min="0" max="59" step="1"><input type="number" id="tmSecN" min="0" max="59"></span>
@@ -450,17 +259,11 @@ table.exT th{color:var(--fg3);font-weight:500}
         </div>
         <div class="tmRow" id="metricRow"><span class="lbl" style="color:var(--fg3);font-size:12px">示例数值</span></div>
       </div>
-    </section>
 
-    <!-- ================= 右栏：属性 ================= -->
-    <aside id="right">
-      <div id="selHead">
-        <div class="t" id="selTitle">未选择元素</div>
-        <div class="s" id="selId"></div>
-      </div>
-      <div id="propsWrap"></div>
-    </aside>
-  </div>
+      <p class="hint">这里的时间和数值只用于预览。手表会显示实际数据。</p>
+    </div>
+  </aside>
+</div>
 </div>
 
 <div id="bgModal"><div class="card" id="bgCard"></div></div>
@@ -468,20 +271,34 @@ table.exT th{color:var(--fg3);font-weight:500}
 <div id="addModal"><div class="card wide" id="addCard"></div></div>
 <div id="exportModal"><div class="card wide" id="exportCard"></div></div>
 <div id="loader"><div class="box"><div id="loaderText">正在解析表盘…</div><div class="bar"><i></i></div></div></div>
-<div id="dropOverlay"><div class="t">松开以打开表盘（.zip / .dat）</div></div>
+<div id="dropOverlay"><div class="t">松开以打开表盘或工程 · ZIP / DAT / JSON</div></div>
 <div id="modal"><div class="card" id="modalCard"></div></div>
+<dialog id="gallery">
+  <div class="panelHead">
+    <div class="toneModes" id="dialGroups" role="group" aria-label="表盘系列">
+      <button data-group="classic">经典款</button>
+      <button data-group="inspired">灵感系列</button>
+    </div>
+    <div class="spacer"></div><button class="tool" id="closeGallery" title="关闭" data-icon="close"></button>
+  </div>
+  <div id="dialCards"></div>
+  <p class="hint">点击款式开始编辑。每款都支持心率与卡路里切换。</p>
+</dialog>
 <div id="toast"></div>
 
 <script src="coros-watchface-renderer.js"></script>
 <script src="coros-face-exporter.js"></script>
-<script>
-/* 应用代码在下一个 script 块中（见文件末尾）。 */
+<script src="upload/client.js"></script>
+<script src="studio/patterns.js"></script>
+<script src="studio/minimal.js"></script>
+<script src="studio/demo.js"></script>
+<script src="studio/controls.js">
 </script>
 <script>
 (function () {
 "use strict";
 /* ==========================================================================
- * COROS 表盘工作室 — 阶段 2a（渲染 + 场景核心，无导出）
+ * COROS 表盘工坊 — 本地编辑器
  * ==========================================================================
  * 坐标模型：一切都在“当前分辨率树”的真实坐标空间里（240 / 260 / 280 / 800），
  * 不存在抽象 author space。拖动 240 树的元素，就是改 240 空间的 bounds，
@@ -516,14 +333,14 @@ var METRIC_LABEL = {
 var FONT_CANDIDATES = [
   "", "PingFang SC", "Sarasa Mono SC", "Helvetica Neue", "SF Pro", "Menlo",
   "Arial", "Times New Roman", "Courier New", "Georgia", "Verdana",
-  "Songti SC", "Heiti SC", "STHeiti", "Noto Sans SC", "Roboto", "DIN Alternate",
+  "Songti SC", "Heiti SC", "STHeiti", "Noto Sans SC", "Roboto", "DIN Alternate", "DIN Condensed",
   "Avenir Next", "Impact", "Trebuchet MS"
 ];
 /* 界面为中文；元素 id 是稳定标识（跨分辨率一致），中文名由此派生。
  * 渲染器给的英文 label 仍然保留在 tooltip 里，信息不丢失。 */
 var CN_NAME = {
   background:"背景图",
-  autoTime:"时间（自动对齐 HH:MM）",
+  autoTime:"时间 · 时分",
   timeSeparator:"时间冒号",
   weekday:"星期",
   dateMonth:"月份",
@@ -572,7 +389,7 @@ function labelCN(el){
     var m = el.id.slice("metric:".length).split(".")[0];
     return (CN_METRIC[m] || m) + "数值";
   }
-  if (el.id.indexOf("complication:") === 0) return "控制项数值";
+  if (el.id.indexOf("complication:") === 0) return "部件 · "+(METRIC_LABEL[el.valueSource.id]||el.label);
   if (el.id === "icon") return el.valueSource && el.valueSource.configKey === "arc_cut_icon" ? "弧度切割图" : "图标";
   return el.label;   // 兜底：用渲染器的英文 label
 }
@@ -585,6 +402,7 @@ var MIN_SIZE = 3;         // 最小尺寸（表盘像素）
 
 /* ---------------------------------------------------------------- 状态 --- */
 var S = {
+  snapping:true, grid:false, preview:false, pan:false, sample:false,
   pkg:null, zipName:"", info:{}, tree:null, scene:null,
   configByTree:{},           // dir -> configText（编辑后）
   originalConfigs:{},        // dir -> configText（原样，未编辑）
@@ -740,10 +558,10 @@ function caps(el){
 /* ------------------------------------------------------------ 撤销 / 重做 --- */
 function snapshot(){
   return JSON.stringify({
-    tree:S.tree, live:S.live, time:S.time, values:S.values, backdrop:S.backdrop,
+    dialId:S.dialId,initialStyles:S.initialStyles,tree:S.tree, live:S.live, time:S.time, values:S.values, backdrop:S.backdrop,
     styleOverrides:S.styleOverrides, visibility:S.visibility, locks:S.locks,
     configByTree:S.configByTree, geometry:S.geometry, added:S.added, addItems:S.addItems,
-    complication:S.complication,
+    complication:S.complication,linkedSlot:S.linkedSlot,
     artwork:S.artwork, backdropColor:S.backdropColor, syncAll:S.syncAll, bg:S.bg,
     edits:S.edits, sel:S.sel, primary:S.primary,
     showHidden:S.showHidden, showCircle:S.showCircle, circleMask:S.circleMask, clampCircle:S.clampCircle
@@ -763,14 +581,16 @@ function updateUndoButtons(){
 }
 async function restore(snap){
   var m = JSON.parse(snap);
+  S.dialId=m.dialId;S.initialStyles=m.initialStyles;
   S.tree = m.tree; S.live = m.live; S.time = m.time; S.values = m.values;
   S.backdrop = m.backdrop; S.styleOverrides = m.styleOverrides;
   S.visibility = m.visibility; S.locks = m.locks;
   S.configByTree = m.configByTree; S.geometry = m.geometry || {}; S.added = m.added || {};
   S.addItems = m.addItems || {};
-  S.complication = m.complication || null; S.artwork = m.artwork || null;
+  S.linkedSlot=!!m.linkedSlot; S.complication = m.complication || null; S.artwork = m.artwork || null;
   S.backdropColor = m.backdropColor || "#000000"; S.syncAll = m.syncAll;
   if (m.bg) S.bg = m.bg;
+  S.exportCtx=null;
   loadArtwork();
   loadBgImage();
   S.edits = m.edits; S.sel = m.sel; S.primary = m.primary;
@@ -779,7 +599,7 @@ async function restore(snap){
   S.clampCircle = m.clampCircle || "off";
   S.sceneCache = {};                                   // 配置文本变了，缓存全部失效
   await ensureScene(S.tree);
-  paintTop(); render(); syncPanels();
+  paintTop(); buildMetricRow(); render(); fitSoon();
 }
 function undo(){
   if (!S.undo.length) return;
@@ -832,7 +652,12 @@ async function openFaceBytes(buf, label){
   var pkg = await CW.openZip(buf);
   if (!pkg.resolutions.length) throw new Error("压缩包里没有 watchface_*x* 目录");
   S.pkg = pkg; S.zipName = label;
+  Object.assign(S,{dialId:null,sample:false,initialStyles:null,linkedSlot:false,preview:false,complication:null,artwork:null,artworkImage:null,bgImage:null,
+    showHidden:false,userZoomed:false,filter:"",values:{},syncAll:true,circleMask:true,clampCircle:"off",importCtx:null,
+    backdrop:"black",bg:{mode:"none",color:"#000000",from:"#050001",to:"#920000",angle:180,image:null,name:""}});
+  _bgImageToken++; _artworkToken++; $("#search").value="";$("#rgR").value="";setTab(false);
   S.info = pkg.info || {};
+  S.exportCtx=null;S.hover=null;S.clampHint=false;S.ringGuide=null;S.lastError="";
   // 每棵树的 configText 作为编辑起点
   S.configByTree = {}; S.geometry = {}; S.added = {}; S.addItems = {}; S.originalConfigs = {}; S.originalBounds = {};
   pkg.resolutions.forEach(function(r){ S.configByTree[r.dir] = r.configText; S.originalConfigs[r.dir] = r.configText; });
@@ -854,7 +679,9 @@ async function openCorosLinkBundle(buf, insp){
   var faceEntry = insp.index.entries.filter(function(e){ return e.name === insp.faceName; })[0];
   if (!faceEntry) throw new Error("工程包里没有找到内嵌的表盘包");
   showLoader("从工程包里打开表盘 " + insp.faceName + " …");
+  const currentBg = S.sample && !S.undo.length ? null : S.bg;
   await openFaceBytes(faceEntry.bytes, insp.faceName.split("/").pop());
+  if(currentBg && currentBg.mode!=="none"){ S.bg=currentBg; loadBgImage();render(); }
   toast("这是 CorosLink 工程包：已打开内嵌表盘 " + insp.faceName.split("/").pop() + "，接着读工程…", 5000);
   var projEntry = insp.index.entries.filter(function(e){ return e.name === insp.projectName; })[0];
   var file = new File([projEntry.bytes], insp.projectName.split("/").pop(), { type:"application/json" });
@@ -952,11 +779,15 @@ function syncAllInternals(scene){ scene.elements.forEach(syncInternals); }
 
 async function switchTree(dir){
   if (!S.pkg || dir === S.tree) return;
+  if(S.syncAll && S.edits.some(e=>e.sync && e.tree!==dir && !e.appliedTo.includes(dir)))await applyEditsToOtherTrees();
+  const displayWidth=S.scene.width*S.zoom;
   await ensureScene(dir);
+  S.zoom=clamp(displayWidth/S.scene.width,0.15,8);
+  $("#rgR").value="";
   S.sel = S.sel.filter(function(id){ return !!S.scene.element(id); });
   S.clampHint = false;
   S.primary = S.sel.length ? S.sel[S.sel.length-1] : null;
-  paintTop(); buildMetricRow(); render(); syncPanels(); fitSoon();
+  paintTop(); buildMetricRow(); render(); syncPanels(); if(!S.userZoomed)fitZoom();
 }
 
 /* ============================================================== 渲染路径 === */
@@ -976,6 +807,7 @@ function makePaintState(scene, opts){
     hiddenAlpha: opts.hiddenAlpha == null ? 0.25 : opts.hiddenAlpha,
     scale: pixelScale,
     pixelScale: pixelScale,
+    replaceBackground: !!opts.replaceBackground,
     images: scene.images,
     scene: scene,
     // 绝对定位的字形（时/分/秒的高低位）在 scale ≠ 1 时要整组重排，否则数字会互相压。
@@ -994,6 +826,7 @@ function makePaintState(scene, opts){
 function paintSceneInto(ctx, scene, state){
   for (var i=0;i<scene.elements.length;i++){
     var el = scene.elements[i];
+    if(state.replaceBackground && el.kind==="background")continue;
     var vis = state.visibleOf(el);
     if (!vis && !state.showHidden) continue;
     var st = state.styleOf(el);
@@ -1035,8 +868,10 @@ function drawFace(){
   paintBackdrop(ctx, w, h);
   var state = makePaintState(scene, {
     time:S.time, values:S.values, styleOverrides:S.styleOverrides,
-    visibility:visibleMap(), showHidden:S.showHidden, pixelScale:s
+    visibility:visibleMap(), showHidden:S.showHidden&&!S.preview, pixelScale:s
   });
+  state.replaceBackground=S.bg.mode==="pattern";
+  state.screenDensity = s;
   var t0 = performance.now();
   paintSceneInto(ctx, scene, state);
   // 强制刷新一次光栅化，让 renderMs 反映真实耗时（否则 Chrome 只是把
@@ -1048,8 +883,7 @@ function drawFace(){
   if (S.circleMask) clipToFaceCircle(ctx, w, h);
   ctx.restore();
   drawOverlay();
-  drawRingGuide();
-  drawGuides();
+  if(!S.preview){drawRingGuide();drawGuides();}
   $("#zoomVal").textContent = Math.round(S.zoom*100) + "%";
 }
 
@@ -1096,7 +930,7 @@ function timeRunWarning(scene, overrides){
   if (!isFinite(x0)) return null;
   var c = faceCircle(scene.width, scene.height);
   // 同一帧里 syncStatus / syncProps 各问一次：按"整串矩形 + 倍数 + 时刻 + 可见性"缓存
-  var key = [scene.width, g.scale, Math.round(x0), Math.round(y0), Math.round(x1), Math.round(y1),
+  var key = [scene.width, g.scale,JSON.stringify(ov), Math.round(x0), Math.round(y0), Math.round(x1), Math.round(y1),
     S.time.hour, S.time.minute, els.map(function(el){ return isVisible(el) ? 1 : 0; }).join("")].join("|");
   if (_trwCache.key === key) return _trwCache.val;
 
@@ -1160,6 +994,7 @@ function renderTreeToCanvas(scene, opts){
   else if (opts.backdrop) paintBackdrop(ctx, scene.width, scene.height);
   paintSceneInto(ctx, scene, makePaintState(scene, {
     time: opts.time, values: opts.values,
+    replaceBackground: opts.backdrop && S.bg.mode==="pattern",
     styleOverrides: opts.styleOverrides || {},
     visibility: opts.visibility || {},
     showHidden: !!opts.showHidden,
@@ -1218,9 +1053,9 @@ function loadArtwork(){
  * 设计背景（可导出）：纯色 / 两色渐变 / 图片，画进任意尺寸的画布。
  * 导出时用同一个函数按每棵树的尺寸渲染成 PNG，写回该树的 background.png。
  */
-function paintDesignBg(ctx, w, h){
-  var bg = S.bg || {};
+function paintDesignBg(ctx, w, h, bg=S.bg || {}){
   if (bg.mode === "none" || !bg.mode) return false;
+  if (bg.mode === "pattern") return DialPatterns.draw(ctx,w,h,bg);
   if (bg.mode === "color"){
     ctx.fillStyle = bg.color || "#000000";
     ctx.fillRect(0, 0, w, h);
@@ -1271,8 +1106,8 @@ var _bgImageToken = 0;
 /** 设计背景图片：解码后重画一次。 */
 function loadBgImage(){
   var src = S.bg && S.bg.mode === "image" ? S.bg.image : null;
-  if (!src){ S.bgImage = null; return; }
-  if (S.bgImage && S.bgImage.src === src) return;
+  if (!src){ _bgImageToken++;S.bgImage = null; return; }
+  if (S.bgImage && S.bgImage.src === src){_bgImageToken++;return;}S.bgImage=null;
   var token = ++_bgImageToken;
   var img = new Image();
   img.onload = function(){ if (token === _bgImageToken){ S.bgImage = img; render(); } };
@@ -1337,12 +1172,18 @@ function drawOverlay(){
   var dpr = Math.max(1, window.devicePixelRatio || 1);
   ctx.setTransform(dpr,0,0,dpr,0,0);
   ctx.clearRect(0,0,ov.width,ov.height);
+  if(S.preview)return;
+  if(S.grid){
+    let w=scene.width*S.zoom,h=scene.height*S.zoom;
+    ctx.save();ctx.strokeStyle="#56dfeb";ctx.setLineDash([5,4]);ctx.beginPath();
+    ctx.arc(w/2,h/2,.45*Math.min(w,h),0,2*Math.PI);ctx.moveTo(0,h/2);ctx.lineTo(w,h/2);ctx.moveTo(w/2,0);ctx.lineTo(w/2,h);ctx.stroke();ctx.restore();
+  }
   var z = S.zoom;
   // 画出来的矩形：整串位移 + scale 都在里面
   var PR = paintRectsMap().rects;
   var rectOf = function(el){ return PR[el.id] || el.bounds; };
 
-  if (!S.circleMask && S.showCircle){
+  if (!S.circleMask){
     // 遮罩关掉时才退回虚线参考圆（遮罩开着时圆圈边界已经由裁切表达了）
     ctx.save();
     ctx.strokeStyle = GUIDE_COLOR.face;      // 表盘边界/安全区：青色系
@@ -1497,6 +1338,7 @@ function syncPanels(){
   syncStatus();
   syncProps();
   syncList();
+  syncWorkspace();
   if (window.__syncAlignBar) window.__syncAlignBar();
 }
 
@@ -1506,10 +1348,6 @@ function syncStatus(){
   var parts = [];
   function st(k, v, cls){ parts.push('<span class="st"><i class="k">'+k+'</i><b class="v'+(cls?" "+cls:"")+'">'+v+'</b></span>'); }
   if (S.scene){
-    st("表盘", S.scene.width+"×"+S.scene.height);
-    st("缩放", (S.zoom*100).toFixed(0)+"%");
-    st("渲染", S.renderMs.toFixed(1)+" ms");
-    st("已选", S.sel.length||0);
     if (el){
       // 读数按"画出来的矩形"报：放大/整串展开后选框与光标就是按它走的
       var b = paintRectOf(el) || el.bounds;
@@ -1517,16 +1355,16 @@ function syncStatus(){
     }
     if (S.clampHint) st("约束", "已贴住圆内侧", "warn");
     var trw = timeRunWarning();
-    if (trw) st("时间串", trw, "warn");
-    if (S.edits.length) st("已记录编辑", S.edits.length);
-    if (S.syncAll) st("同步到所有分辨率", "开", "ok");
+    if(trw){parts=[];st("时间串",trw,"warn");}
+    if(!el) st("",S.preview?"预览中 · Esc 退出":"点击图层编辑 · 拖动空白处框选");
   } else {
     parts.push('<span class="st">打开一个表盘 ZIP 开始；也可以把 ZIP 拖到窗口任意位置。</span>');
   }
-  $("#status").innerHTML = parts.join("");
+  $("#status").innerHTML = parts.join("  "); $("#status").title=$("#status").textContent;
 }
 function esc(s){ return String(s==null?"":s).replace(/[&<>"]/g, function(c){ return ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]; }); }
 
+const collapsedGroups=new Set(["可添加"]);
 function syncList(){
   if (!S.scene) { $("#listWrap").innerHTML = '<div class="empty">尚未打开表盘</div>'; $("#selCount").textContent=""; return; }
   var wrap = $("#listWrap");
@@ -1536,32 +1374,47 @@ function syncList(){
   var byGroup = {};
   S.scene.elements.forEach(function(el){
     var g = KIND_GROUP[el.kind] || "其他";
-    if (q && (el.label+"").toLowerCase().indexOf(q) < 0 && el.id.toLowerCase().indexOf(q) < 0) return;
+    if(q && !(g+labelCN(el)+el.label+el.id).toLowerCase().includes(q))return;
     (byGroup[g] = byGroup[g] || []).push(el);
   });
   GROUP_ORDER.forEach(function(g){
     var list = byGroup[g];
     if (!list || !list.length) return;
     var box = ce("div","group");
-    box.appendChild(ce("h3",null,g+" · "+list.length));
+    const head=ce("div","groupHead"),fold=ce("button"),all=ce("button","pickGroup","全选");
+    fold.innerHTML=studioIcon("down");fold.title="折叠或展开";
+    const toggle=()=>{box.classList.toggle("collapsed");if(box.classList.contains("collapsed"))collapsedGroups.add(g);else collapsedGroups.delete(g);};
+    fold.onclick=toggle;
+    const title=ce("button","",g); title.onclick=toggle;
+    head.append(fold,title);
+    if(list.length>1){
+      all.title="选中本组可见图层";
+      all.onclick=()=>selectLayers(list.filter(e=>isVisible(e)&&!S.locks[e.id]).map(e=>e.id));
+      head.appendChild(all);
+    }
+    box.classList.toggle("collapsed",!q&&collapsedGroups.has(g));
+    box.appendChild(head);
+    if(g==="时间")list.sort((a,b)=>(a.kind==="autoTime"?-1:0)-(b.kind==="autoTime"?-1:0));
     list.forEach(function(el){
       var vis = isVisible(el);
       var row = ce("div","row" + (S.sel.indexOf(el.id)>=0 ? " sel":"") + (vis?"":" hidden"));
       row.setAttribute("title", labelCN(el) + "\n" + el.label + "\n" + el.id + "  ·  " + el.kind);
       row.dataset.id = el.id;
-      row.appendChild(ce("span","kind", KIND_BADGE[el.kind] || "·"));
+      const kind=ce("span","kind");
+      const metric=el.valueSource?.metric||el.valueSource?.id;
+      kind.innerHTML=studioIcon(el.kind==="timeDigit"?"text":g==="时间"?"clock":g==="日期"?"calendar":metric==="battery"?"battery":metric==="heartRate"?"heart":metric==="calories"?"flame":"image");
+      row.appendChild(kind);
       var lab = ce("span","rLabel", labelCN(el));
       row.appendChild(lab);
       if (S.added[S.tree] && S.added[S.tree][el.id]) row.appendChild(ce("span","tag","新增"));
-      if (!vis) row.appendChild(ce("span","tag","已隐藏"));
-      if (S.locks[el.id]) row.appendChild(ce("span","tag","已锁定"));
+      if(!vis)row.appendChild(ce("span","tag","已隐藏"));
       var eye = ce("button","tgl"+(vis?" act":""), vis?"◉":"◌");
       eye.title = (vis ? "点击隐藏" : "点击显示") + " · " + el.id;
-      eye.dataset.act = "vis";
+      eye.dataset.act = "vis"; eye.innerHTML=studioIcon(vis?"eye":"off");
       row.appendChild(eye);
       var lock = ce("button","tgl"+(S.locks[el.id]?" warn":""), S.locks[el.id]?"▣":"▢");
       lock.title = (S.locks[el.id] ? "已锁定，点击解锁" : "点击锁定（锁定后不可拖动）") + " · " + el.id;
-      lock.dataset.act = "lock";
+      lock.dataset.act = "lock";lock.innerHTML=studioIcon(S.locks[el.id]?"lock":"unlock");
       row.appendChild(lock);
       box.appendChild(row);
     });
@@ -1577,9 +1430,11 @@ function syncList(){
   if (q) cat = cat.filter(function(x){ return (x.label+"").toLowerCase().indexOf(q) >= 0 || String(x.id).toLowerCase().indexOf(q) >= 0; });
   if (cat.length || onRows.length){
     var offBox = ce("div","group");
-    offBox.appendChild(ce("h3",null,"可开启的控件 · 已启用 "+onRows.length+" / 未启用 "+cat.length));
-    offBox.appendChild(ce("div","gHint","这些控件模板里有对应的 config 键与贴图。点「启用」写入本树 config（等价于「添加」菜单里的同名项）；"
-      + "点「关闭」清空它写入的键、回到未启用，可以 ⌘Z 撤销。"));
+    const head=ce("div","groupHead"),toggle=ce("button");
+    toggle.innerHTML=studioIcon("down");head.append(toggle,"可添加 · "+cat.length);
+    head.onclick=()=>{offBox.classList.toggle("collapsed");if(offBox.classList.contains("collapsed"))collapsedGroups.add("可添加");else collapsedGroups.delete("可添加");};
+    if(!q&&collapsedGroups.has("可添加"))offBox.classList.add("collapsed");
+    offBox.appendChild(head);
     onRows.forEach(function(row){
       var el = row.el, vis = isVisible(el);
       var nKeys = keysOwnedBy(el, S.scene).length;
@@ -1618,45 +1473,41 @@ function syncList(){
   }
   if (!wrap.children.length) wrap.innerHTML = '<div class="empty">没有匹配的元素</div>';
   wrap.scrollTop = scroll;
-  $("#selCount").textContent = S.sel.length ? ("已选 "+S.sel.length+" / "+S.scene.elements.length) : (S.scene.elements.length+" 个元素");
+  $("#selCount").textContent = S.sel.length ? ("已选 "+S.sel.length) : S.scene.elements.length;
 }
 
 /* ------------------------------------------------------------ 属性面板 ---- */
 function syncProps(){
   var wrap = $("#propsWrap"), head = $("#selHead");
   var els = selectedEls();
-  if (!els.length){
-    $("#selTitle").textContent = S.scene ? "未选择元素" : "未打开表盘";
-    $("#selId").textContent = S.scene ? "在画布上点击元素，或在左栏选择" : "";
-    wrap.innerHTML = '<div class="empty">'+(S.scene
-      ? "在画布上点选元素即可直接拖动、缩放、改样式。<br><br>空白处拖拽 = 框选<br>滚轮 = 缩放<br>⌘0 = 适应窗口"
-      : "打开一个 COROS 表盘 ZIP 后，这里会显示所选元素的属性。")+'</div>';
-    return;
-  }
+  const id=els.map(e=>e.id).join();
+  if(wrap.dataset.selected!==id){$("#design").scrollTop=0;wrap.dataset.selected=id;}
+  if(!els.length){wrap.replaceChildren();return;}
   // 面板始终针对 primary 元素；多选时其余元素只参与几何/样式批量操作
   var el = primaryEl() || els[0];
   els = [el].concat(els.filter(function(e){ return e.id !== el.id; }));
   var c = caps(el), st = effStyle(el);
   $("#selTitle").textContent = els.length>1 ? (labelCN(el)+" 等 "+els.length+" 个元素") : labelCN(el);
-  $("#selId").textContent = el.id + "   (" + el.kind + ")   " + el.label;
+  if(timeSelected())$("#selTitle").textContent="时间 · 时分";
+  $("#selId").textContent=els.length>1?els.length+" 个图层":KIND_BADGE[el.kind]||"";
   wrap.innerHTML = "";
 
   /* ---- 位置与大小：只出现能写回 config 的控件 ---- */
   /* X/Y/W/H 显示的是"画出来的矩形"（放大后的字形画在哪就报哪），改的时候由同一处反解
      写回 bounds —— 用户看到的和输入的是同一个坐标系。 */
-  var pBox = paintRectOf(el) || el.bounds;
+  var pBox = unionBounds(els.map(paintRectOf));
   var s1 = ce("div","sect"); s1.appendChild(ce("h3",null,"位置与大小"));
   if (c.move.ok){
     var g = ce("div","pair");
     // 回调里读"当下"的画出来的矩形：面板是构建时的快照，拖过之后不能拿旧值当基准
-    var nowP = function(){ return paintRectOf(el) || el.bounds; };
+    var nowP = function(){ return unionBounds(els.map(paintRectOf)); };
     g.appendChild(numField("X", pBox.x, 0.5, function(v){ moveBy(v - nowP().x, 0); }, c.move));
     g.appendChild(numField("Y", pBox.y, 0.5, function(v){ moveBy(0, v - nowP().y); }, c.move));
     s1.appendChild(g);
   } else {
     s1.appendChild(ce("p","hint warn", c.move.why));
   }
-  if (c.size.ok){
+  if (els.length===1&&c.size.ok){
     var g2 = ce("div","pair");
     var nowP2 = function(){ return paintRectOf(el) || el.bounds; };
     g2.appendChild(numField("W", pBox.w, 0.5, function(v){ resizeTo(v, nowP2().h); }, c.size));
@@ -1665,15 +1516,48 @@ function syncProps(){
   }
   if (c.scale.ok){
     s1.appendChild(slider("缩放", st.scale!=null?st.scale:1, 0.2, 4, 0.01, function(v){ styleAll({scale:v}); }));
-    s1.appendChild(ce("p","hint","「缩放」会烘进字形贴图（格子与 rect/位置一起放大），导出后手表上同样大小。"));
   }
-  if (c.move.ok || c.size.ok || c.scale.ok){
-    var r = ce("div","row2");
-    var bReset = ce("button","btn sm","重置位置与样式");
-    bReset.onclick = function(){ resetElement(el); };
-    r.appendChild(bReset);
-    s1.appendChild(r);
-    s1.appendChild(ce("p","hint","提示：拖动 X/Y/W/H 的标签文字可以快速微调。"));
+  if(c.move.ok){
+    const align=ce("div","row2");
+    for(const [key,label] of [["centerFace","水平居中"],["middleFace","垂直居中"]]){
+      const b=ce("button","btn sm",label);b.onclick=()=>alignSelection(key);align.appendChild(b);
+    }
+    if(timeDigits().includes(el)){
+      const b=ce("button","btn sm",timeSelected()?"等距排列":"选中时分");
+      b.onclick=()=>timeSelected()?distributeSelection("x","center"):selectLayers(timeDigits().map(d=>d.id));align.appendChild(b);
+    }
+    s1.appendChild(align);
+  }
+  if(["weekday","dateMonth","dateDay"].includes(el.id)){
+    const dateIds=["weekday","dateMonth","dateDay"].filter(id=>S.scene.element(id)&&isVisible(S.scene.element(id)));
+    const row=ce("div","row2");
+    const all=ce("button","btn sm","选中整行日期");
+    all.onclick=()=>selectLayers(dateIds);
+    const match=ce("button","btn sm","统一字体与字高");
+    match.disabled=!st.fontFamily||dateIds.some(id=>S.locks[id]);
+    match.onclick=()=>{selectLayers(dateIds);styleAll({fontFamily:st.fontFamily,fontWeight:st.fontWeight??null,fontStyle:st.fontStyle??null,scale:st.scale||1});};
+    row.append(all,match);s1.appendChild(row);
+  }
+  if(timeSelected()&&els.every(x=>caps(x).move.ok)){
+    const row=ce("div","row2");
+    for(const [label,delta] of [["收紧间距",-1],["加大间距",1]]){
+      const b=ce("button","btn sm",label);
+      b.onclick=()=>spaceTimeDigits(delta);
+      row.appendChild(b);
+    }
+    s1.append(row);
+    const digits=timeDigits();
+    if(digits.every(d=>effStyle(d).fontFamily && Math.abs(d.bounds.y-digits[0].bounds.y)<1)){
+      const pair=ce("div","row2");
+      for(const [label,delta] of [["收紧时分",-1],["拉开时分",1]]){
+        const button=ce("button","btn sm",label);
+        button.title="仅移动中间两位，保持两端位置";
+        button.onclick=()=>spaceTimeDigits(delta,true);
+        pair.appendChild(button);
+      }
+      s1.append(pair);
+    }
+    s1.append(ce("p","hint","双击数字或在左侧点选，可单独调整位置。"));
   }
   wrap.appendChild(s1);
 
@@ -1683,21 +1567,11 @@ function syncProps(){
   if (c.color.ok){ s2.appendChild(colorField(st, c)); anyStyle = true; }
   if (c.font.ok){
     s2.appendChild(fontField(st)); anyStyle = true;
-    if (c.scale.ok) s2.appendChild(slider("字号/缩放", st.scale!=null?st.scale:1, 0.2, 4, 0.01, function(v){ styleAll({scale:v}); }));
+    const other=sharedUsers(els);
+    if(other.length)s2.appendChild(ce("p","hint","字体和字号与"+other.map(labelCN).join("、")+"共用，修改会一起生效。"));
   }
-  if (!anyStyle){
-    var whyStyle = [];
-    if (!c.color.ok) whyStyle.push("颜色：" + c.color.why);
-    if (!c.font.ok) whyStyle.push("字体：" + c.font.why);
-    s2.appendChild(ce("p","hint", "该元素没有可写回 config 的样式项 —— 所以这里不提供任何样式控件。"
-      + (whyStyle.length ? " " + whyStyle.join("　") : "")
-      + " 位置与可见性见上/下，左栏可以显示或锁定它。"));
-  } else {
-    if (!c.color.ok) s2.appendChild(ce("p","hint","颜色：" + c.color.why));
-    if (!c.font.ok) s2.appendChild(ce("p","hint","字体：" + c.font.why));
-  }
-  wrap.appendChild(s2);
-
+  if(anyStyle)wrap.appendChild(s2);
+  else if(el.kind!=="background")s1.appendChild(ce("p","hint",el.kind==="dateSeparator"?(el.overlayKey?"隐藏后，导出时会移除斜杠贴图。":"未识别到独立贴图，隐藏仅影响预览。"):"此图层使用固定贴图，缺少独立的 *_font_color 颜色键和字体文件。"));
   if (el.kind === "timeDigit" || (el.kind === "timeSeparator" && !/complication/i.test(el.id))){
     var trw2 = timeRunWarning();
     if (trw2) s2.appendChild(ce("p","hint warn", trw2));
@@ -1707,11 +1581,8 @@ function syncProps(){
   var s3 = ce("div","sect"); s3.appendChild(ce("h3",null,"显示"));
   var visChk = chk("可见", isVisible(el), function(v){ visAll(v); });
   s3.appendChild(visChk);
-  var lockChk = chk("锁定（不可拖动）", !!S.locks[el.id], function(v){ S.locks[el.id]=v; render(); });
+  var lockChk = chk("锁定（不可拖动）", !!S.locks[el.id], function(v){ pushUndo();els.forEach(x=>S.locks[x.id]=v);render(); });
   s3.appendChild(lockChk);
-  var syncChk = chk("同步到所有分辨率", S.syncAll, function(v){ S.syncAll = v; render(); });
-  syncChk.title = "开启后，每一次移动/缩放都会记录成按比例换算的编辑，可重放到 240 / 260 / 280 / 800 各棵树";
-  s3.appendChild(syncChk);
   var isAdded = !!(S.added[S.tree] && S.added[S.tree][el.id]);
   var ownKeys = keysOwnedBy(el, S.scene);
   var rb = ce("div","row2");
@@ -1721,31 +1592,17 @@ function syncProps(){
     : "该元素没有独占的 config 键，无法移除（请用隐藏）";
   bRemove.disabled = !ownKeys.length;
   bRemove.onclick = function(){ removeElement(el); };
-  rb.appendChild(bRemove);
+  if(els.length===1&&ownKeys.length&&!(S.linkedSlot&&el.kind==="complication"))rb.appendChild(bRemove);
+  const reset=ce("button","btn sm","重置位置与样式");
+  reset.onclick=()=>{pushUndo();els.forEach(x=>resetElement(x));render();};
+  rb.appendChild(reset);
   s3.appendChild(rb);
-  s3.appendChild(ce("p","hint", isAdded
-    ? "这是你添加的元素：移除会清空它写入的键，可随时从「添加」重新加回来。"
-    : "这是模板原有的元素：移除会清空它独占的 config 键（不可逆，需手动改回）；只想去掉显示请用上面的「隐藏」。"));
-  if (ownKeys.length){
-    s3.appendChild(ce("p","hint","将清空的键：" + ownKeys.join("、")));
-  }
-  var rb2 = ce("div","row2");
-  var bApply = ce("button","btn sm","应用到其他分辨率");
-  bApply.disabled = !S.edits.length;
-  bApply.onclick = function(){ applyEditsToOtherTrees(); };
-  rb2.appendChild(bApply);
-  s3.appendChild(rb2);
-  s3.appendChild(ce("p","hint", S.edits.length
-    ? "已记录 "+S.edits.length+" 条编辑；「应用到其他分辨率」会按比例写到其他树的 config.txt（仅内存，保存工程后保留）。"
-    : "还没有可同步的编辑。"));
-  if (S.edits.length){
-    var e0 = S.edits[S.edits.length-1];
-    s3.appendChild(ce("p","hint","最近一条："+esc(e0.elementId)+"  "+fmtEdit(e0)));
-  }
   wrap.appendChild(s3);
 
   /* ---- 元素信息 ---- */
-  var s4 = ce("div","sect"); s4.appendChild(ce("h3",null,"元素信息"));
+  var s4 = ce("details","sect"); s4.appendChild(ce("summary",null,"图层信息"));
+  if(isAdded)s4.appendChild(ce("p","hint","这是你添加的元素，可随时移除。"));
+  if(ownKeys.length)s4.appendChild(ce("p","hint","隐藏可以保留图层。移除将清空的键："+ownKeys.join("、")));
   s4.appendChild(kv("id", el.id));
   s4.appendChild(kv("类型", el.kind + "（" + (KIND_BADGE[el.kind]||"-") + "）"));
   s4.appendChild(kv("渲染器 label", el.label));
@@ -1776,13 +1633,20 @@ function numField(label, value, step, onSet, cap){
   var d = ce("div","field");
   var l = ce("label",null,label);
   var inp = document.createElement("input");
-  inp.type = "number"; inp.step = step; inp.value = round(value);
+  inp.type="number";inp.step=step;inp.dataset.axis=label.toLowerCase();inp.setAttribute("aria-label",label);inp.defaultValue=round(value);
   inp.disabled = !(cap && cap.ok);
   if (cap && !cap.ok) { inp.title = cap.why; l.title = cap.why; }
   var commit = function(){
-    var v = num(inp.value, value);
-    inp.value = round(v);
-    onSet(v);
+    if(!inp.isConnected)return;
+    value=Number(inp.defaultValue);
+    var v=inp.value===""?value:num(inp.value,value);
+    if(round(v)===round(value)){inp.value=round(value);return;}
+    pushUndo();onSet(v);
+    drawFace();syncStatus();syncWorkspace();
+    const box=unionBounds(selectedEls().map(paintRectOf));
+    document.querySelectorAll("#propsWrap [data-axis]").forEach(field=>{
+      field.value=round(box[field.dataset.axis]);field.defaultValue=field.value;
+    });
   };
   inp.addEventListener("change", commit);
   inp.addEventListener("keydown", function(e){
@@ -1792,18 +1656,18 @@ function numField(label, value, step, onSet, cap){
     l.title = "按住左右拖动可微调";
     var dragging = false, sx = 0, base = 0;
     l.addEventListener("pointerdown", function(e){
-      dragging = true; sx = e.clientX; base = num(inp.value,0);
+      dragging = true; pushUndo();sx = e.clientX; base = num(inp.value,0);
       l.setPointerCapture(e.pointerId); e.preventDefault();
     });
     l.addEventListener("pointermove", function(e){
       if (!dragging) return;
       var v = base + (e.clientX - sx) * step;
       inp.value = round(v);
-      onSet(v);
+      onSet(v);drawFace();syncStatus();
     });
-    l.addEventListener("pointerup", function(e){
+    l.addEventListener("lostpointercapture", function(e){
       if (!dragging) return; dragging = false;
-      try { l.releasePointerCapture(e.pointerId); } catch(err){}
+      render();
     });
   }
   d.appendChild(l); d.appendChild(inp);
@@ -1817,8 +1681,10 @@ function slider(label, value, min, max, step, onSet){
   r.type="range"; r.min=min; r.max=max; r.step=step; r.value=value;
   var n = document.createElement("input");
   n.type="number"; n.min=min; n.max=max; n.step=step; n.value=round(value);
-  r.addEventListener("input", function(){ n.value = round(num(r.value,value)); onSet(num(r.value,value)); });
-  n.addEventListener("change", function(){ r.value = num(n.value,value); onSet(num(n.value,value)); });
+  let started=false;
+  r.oninput=()=>{if(!started){pushUndo();started=true;} n.value=round(+r.value);styleAll({scale:+r.value},true);};
+  r.onchange=()=>{started=false;render();};
+  n.addEventListener("change", function(){ r.value = n.value===""?value:num(n.value,value); onSet(+r.value); });
   d.appendChild(r); d.appendChild(n);
   return d;
 }
@@ -1841,15 +1707,23 @@ function colorField(st, cap){
   hex.disabled = !cap.color.ok;
   var clear = ce("button","btn sm","清除");
   clear.disabled = !cap.color.ok || !st.color;
-  pick.addEventListener("input", function(){ hex.value = pick.value; styleAll({color:pick.value}); });
+  let changing=false;
+  pick.oninput=()=>{if(!changing){changing=true;pushUndo();}hex.value=pick.value;styleAll({color:pick.value},true);clear.disabled=false;};
+  pick.onchange=()=>{changing=false;render();};
   hex.addEventListener("change", function(){
     var v = hex.value.trim();
-    styleAll({color: v ? v : null});
+    const clr=normaliseHex(v.startsWith("#")?v:"#"+v);
+    if(v&&!clr){toast("请使用十六进制颜色，例如 #EF3340");hex.value=st.color||"";return;}
+    styleAll({color:clr});
   });
   clear.onclick = function(){ styleAll({color:null}); };
   holder.appendChild(pick); holder.appendChild(hex); holder.appendChild(clear);
   d.appendChild(l); d.appendChild(holder); d.appendChild(ce("span",null,""));
-  if (!cap.color.ok) d.title = cap.color.why;
+  const sw=ce("div","palette");sw.style.gridColumn="1/-1";
+  for(const v of ["#ffffff","#c9d0da","#1b2028","#ff3747","#ff9624","#ffdc52","#6fefb5","#6cb6ff"]){
+    const b=ce("button","swatch");b.style.background=v;b.title=v;b.onclick=()=>styleAll({color:v});sw.appendChild(b);
+  }
+  d.appendChild(sw);
   return d;
 }
 function normaliseHex(c){
@@ -1863,13 +1737,14 @@ function fontField(st){
   var row1 = ce("div","field");
   row1.appendChild(ce("label","fixed","字体"));
   var sel = document.createElement("select");
-  FONT_CANDIDATES.forEach(function(f){
+  const families=["",...(selectedEls().every(e=>e.kind==="timeDigit")?[CW.tabularSarasa]:[]),...CW.dialFontNames,...FONT_CANDIDATES.slice(1)];
+  families.forEach(function(f){
     var o = document.createElement("option");
     o.value = f;
     o.textContent = f === "" ? "（贴图原样 · 不做字体替换）" : f + (fontAvailable(f) ? "" : "  ·未安装");
     sel.appendChild(o);
   });
-  sel.value = FONT_CANDIDATES.indexOf(st.fontFamily||"") >= 0 ? (st.fontFamily||"") : "";
+  sel.value = families.includes(st.fontFamily)?st.fontFamily:"";
   row1.appendChild(sel);
   row1.appendChild(ce("span",null,""));
   box.appendChild(row1);
@@ -1882,7 +1757,7 @@ function fontField(st){
   box.appendChild(row2);
   sel.addEventListener("change", function(){ styleAll({fontFamily: sel.value}); });
   free.addEventListener("change", function(){ styleAll({fontFamily: free.value.trim()}); });
-  box.appendChild(ce("p","hint","选择具体字体会把该元素切换成「字体渲染」；选「贴图原样」则使用表盘自带的点阵贴图。"));
+
 
   // 粗细 / 斜体：渲染器的 makeTextCell 直接吃这两个字段，烘焙字形 PNG 时也一并生效。
   var rowW = ce("div","field");
@@ -1916,20 +1791,25 @@ function fontField(st){
   rowI.appendChild(ibox);
   rowI.appendChild(ce("span",null,""));
   box.appendChild(rowI);
-  box.appendChild(ce("p","hint","粗细 / 斜体只在「字体渲染」下有效（「贴图原样」用的是表盘自带的点阵图，没有字重概念）；导出烘焙字形 PNG 时同样生效。"));
+  wsel.disabled=isel.disabled=!st.fontFamily;
+  if(st.fontFamily&&!fontAvailable(st.fontFamily))box.appendChild(ce("p","hint warn","找不到该字体，当前显示的是替代字体。"));
+  if(!st.fontFamily)box.appendChild(ce("p","hint","选择系统字体后可调整字重和斜体。"));
   return box;
 }
-var _fontCache = {};
+var _fontCache = Object.create(null);
 function fontAvailable(name){
+  if(name===CW.tabularSarasa)name="Sarasa Mono SC";
+  if(CW.dialFontNames.includes(name))return true;
   if (!name) return true;
   if (_fontCache[name] != null) return _fontCache[name];
   var ok = false;
-  try { ok = document.fonts ? document.fonts.check('16px "'+name+'"') : false; } catch(e){ ok = false; }
+  // fonts.check also succeeds when the browser silently selects a fallback.
+  const ctx=document.createElement("canvas").getContext("2d");
+  const measure=font=>{ctx.font="64px "+font;return ctx.measureText("08MW1ilt手表").width;};
+  ok=["serif","monospace","sans-serif"].some(f=>measure(JSON.stringify(name)+","+f)!==measure(f));
   _fontCache[name] = ok;
   return ok;
 }
-/* 日期分隔符的字符/黑白控件已移除：分隔符由固件绘制，config.txt 里没有它自己的键，
-   颜色只能借用月份/日期的键（会连日期数字一起改色）—— 按「只暴露能写进 config 的控件」原则不再提供。 */
 /** 分隔符字号要跟着高度走，改字符后重算。 */
 function sizeSeparator(el){
   el.slashInk = el.slashInk || null;
@@ -1940,11 +1820,11 @@ function sizeSeparator(el){
 function beginGesture(){ pushUndo(); }
 /** 平移选中的元素：(dx,dy) 按"画出来的矩形"走（X/Y 输入框、方向键）。 */
 function moveBy(dx, dy, silent){
-  var els = selectedEls(); if (!els.length) return;
-  els.forEach(function(el){
-    var c = caps(el); if (!c.move.ok) return;
-    movePainted(el, dx, dy, silent);
-  });
+  const els=selectedEls().filter(el=>caps(el).move.ok);
+  if(!els.length)return;
+  const start=new Map(els.map(el=>[el.id,{...el.bounds}]));
+  const shift=CW.boundsDeltaForPaintedMove(S.scene,els,{x:dx,y:dy},S.styleOverrides,start);
+  els.forEach(el=>{const b=start.get(el.id);applyBounds(el,{...b,x:b.x+shift.x,y:b.y+shift.y},silent);});
 }
 /** 改尺寸：w/h 是"画出来的矩形"的尺寸（W/H 输入框）。 */
 function resizeTo(w, h, silent){
@@ -1955,15 +1835,20 @@ function resizeTo(w, h, silent){
     setPainted(el, { x:p.x, y:p.y, w:Math.max(MIN_SIZE,w), h:Math.max(MIN_SIZE,h) }, silent);
   });
 }
+function roundedBounds(el, b){
+  const fine=el.kind==="timeDigit"&&S.styleOverrides[el.id]?.fontFamily;
+  const round=v=>fine?Math.round(v*10000)/10000:Math.round(v);
+  return {x:round(b.x), y:round(b.y), w:Math.max(MIN_SIZE,Math.round(b.w)),h:Math.max(MIN_SIZE,Math.round(b.h))};
+}
 function applyBounds(el, next, silent){
   var before = {x:el.bounds.x, y:el.bounds.y, w:el.bounds.w, h:el.bounds.h};
   // 手势过程中保留小数以保证拖动顺滑；手势结束/离散编辑时取整，避免模型里
   // 留下 110.0000082 这样的噪声（也保证跨树重放时数值干净）。
   if (!silent){
-    next = { x:Math.round(next.x), y:Math.round(next.y),
-             w:Math.max(MIN_SIZE, Math.round(next.w)), h:Math.max(MIN_SIZE, Math.round(next.h)) };
+    next = roundedBounds(el,next);
   }
   CW.setElementBounds(S.scene, el.id, next);
+  mirrorSlot(S.scene,el);
   syncInternals(el);
   S.configByTree[S.tree] = S.scene.configText;
   var after = {x:el.bounds.x, y:el.bounds.y, w:el.bounds.w, h:el.bounds.h};
@@ -1972,11 +1857,21 @@ function applyBounds(el, next, silent){
   S.geometry[S.tree][el.id] = after;
   if (!S.recordSuppress) recordGeometry(el, before, after);
 }
+function sharedUsers(els){
+  const folders=new Set(els.map(fontFolderKey).filter(Boolean));
+  return S.scene.elements.filter(e=>!els.includes(e)&&isVisible(e)&&folders.has(fontFolderKey(e)));
+}
 function styleAll(patch, silent){
   var els = selectedEls(); if (!els.length) return;
   if (!silent) pushUndo();
-  els.forEach(function(el){ setStyle(el.id, patch); });
-  render();
+  els.forEach(function(el){
+    const c=caps(el);
+    const allowed=Object.fromEntries(Object.entries(patch).filter(([k])=>c[k==="color"||k==="scale"?k:"font"].ok));
+    if(Object.keys(allowed).length)setStyle(el.id, allowed);
+  });
+  const shared=Object.fromEntries(Object.entries(patch).filter(([k])=>["scale","fontFamily","fontWeight","fontStyle"].includes(k)));
+  if(Object.keys(shared).length) sharedUsers(els).forEach(e=>setStyle(e.id,shared));
+  if(silent){drawFace();syncStatus();}else render();
 }
 function visAll(v){
   pushUndo();
@@ -1984,19 +1879,9 @@ function visAll(v){
   render();
 }
 function resetElement(el){
-  pushUndo();
-  var orig = null;
-  for (var i=S.edits.length-1;i>=0;i--){
-    if (S.edits[i].elementId === el.id && S.edits[i].kind === "geometry" && S.edits[i].tree === S.tree) { orig = S.edits[i].before; break; }
-  }
-  if (orig){
-    applyBounds(el, orig);
-    S.recordSuppress = true;
-    try { CW.setElementBounds(S.scene, el.id, orig); syncInternals(el); S.configByTree[S.tree] = S.scene.configText; }
-    finally { S.recordSuppress = false; }
-  }
-  S.styleOverrides[el.id] = {};
-  render();
+  const orig=S.originalBounds[S.tree]?.[el.id] || S.edits.find(e=>e.kind==="geometry"&&e.elementId===el.id&&e.tree===S.tree)?.before;
+  if(orig&&!S.locks[el.id])applyBounds(el,orig);
+  if(S.initialStyles?.[el.id])S.styleOverrides[el.id]={...S.initialStyles[el.id]};else delete S.styleOverrides[el.id];
 }
 
 /* ====================================================== 添加 / 移除元素 === */
@@ -2069,7 +1954,7 @@ function placeFreeSpot(dir, box, opts){
   if (S.scene && dir === S.tree){
     S.scene.elements.forEach(function(el){
       if (opts.excludeId && el.id === opts.excludeId) return;
-      if (!isVisible(el) && !S.showHidden) return;
+      if(el.kind==="background"||(!isVisible(el) && !S.showHidden)) return;
       var b = el.bounds;
       if (b.w <= 0 || b.h <= 0) return;
       // 铺满整个表盘的背景/进度弧不是“障碍物”，否则任何位置都被判定为占用
@@ -2207,7 +2092,7 @@ function buildAddCatalogue(dir){
 
   /* ---- 控制项（可选控件槽的数值类型） ------------------------------- */
   CW.COMPLICATIONS.forEach(function(c){
-    if (c.id === "barometer") return;      // 固件里 barometer 不是可选控件
+    if (c.id === "barometer" || (S.linkedSlot && c.valueParts)) return;
     var prefix = c.controlPrefix;
     var parts = c.valueParts || [{ rectSuffix:null, sampleValue:c.sampleValue }];
     /* 键名映射与渲染器一致：battery 用 control_battery_level_rect/_font
@@ -2429,7 +2314,7 @@ function removeElement(el){
   var scene = S.scene;
   var keys = keysOwnedBy(el, scene);
   if (!keys.length){
-    toast("无法移除：" + (el.kind === "dateSeparator" ? "日期分隔符由固件绘制，没有独占的 config 键（请用隐藏）" : "该元素没有独占的 config 键"), 5000);
+    toast("无法移除：" + (el.kind === "dateSeparator" ? "请在图层列表中隐藏日期分隔符" : "该元素没有独占的 config 键"), 5000);
     return;
   }
   var before = {};
@@ -2547,11 +2432,11 @@ async function applyEditsToOtherTrees(){
     return e.sync && (e.kind === "geometry" || e.kind === "add" || e.kind === "remove");
   });
   if (!syncEdits.length){ toast("没有勾选「同步到所有分辨率」的编辑"); return; }
+  var sourceDir=S.tree;
   var applied = 0, skipped = 0;
   for (var i=0;i<S.pkg.resolutions.length;i++){
     var r = S.pkg.resolutions[i];
-    if (r.dir === S.tree) continue;
-    var pending = syncEdits.filter(function(e){ return e.appliedTo.indexOf(r.dir) < 0; });
+    var pending = syncEdits.filter(function(e){ return e.tree!==r.dir && e.appliedTo.indexOf(r.dir)<0; });
     if (!pending.length) continue;
     await ensureScene(r.dir);
     var idsBefore = {};
@@ -2598,7 +2483,17 @@ async function applyEditsToOtherTrees(){
       var el = S.scene.element(e.elementId);
       if (!el){ skipped++; return; }
       var target = replayEdit(e, S.scene.width, S.scene.height);
+      if(e.mode!=="rect"){target.w=el.bounds.w;target.h=el.bounds.h;}
+      const customDigit=el.kind==="timeDigit" && S.styleOverrides[el.id]?.fontFamily;
+      if(customDigit){
+        const [w,h]=e.treeSize;
+        target.x=(e.after.x+e.after.w/2)*r.width/w-target.w/2;
+        target.y=(e.after.y+e.after.h/2)*r.height/h-target.h/2;
+      }
       CW.setElementBounds(S.scene, el.id, target);
+      mirrorSlot(S.scene,el);
+      if(customDigit)(S.geometry[r.dir]??={})[el.id]={...target};
+      else if(S.geometry[r.dir])delete S.geometry[r.dir][el.id];
       syncInternals(el);
       applied++;
     });
@@ -2608,8 +2503,8 @@ async function applyEditsToOtherTrees(){
     // 否则导出校验的基准（预览）会缺掉刚加上的元素。
     delete S.sceneCache[r.dir];
   }
-  await ensureScene(S.tree, true);
-  render();
+  await ensureScene(sourceDir, true);
+  paintTop(); buildMetricRow(); render();
   toast("已把 " + applied + " 处编辑按比例应用到其他分辨率" + (skipped?("（"+skipped+" 处在该分辨率不支持，已跳过）"):""));
 }
 
@@ -2626,7 +2521,7 @@ function hitElementAt(fx, fy, opts){
   var cand = [];
   S.scene.elements.forEach(function(el, idx){
     // 锁定的元素仍然可以被点选（否则无法解锁或改样式），只是不能拖动
-    if (!isVisible(el) && !S.showHidden) return;
+    if(el.kind==="background"||(!isVisible(el) && !S.showHidden)) return;
     var b = PR[el.id] || el.bounds;
     if (b.w <= 0 || b.h <= 0) return;
     if (fx >= b.x && fx <= b.x+b.w && fy >= b.y && fy <= b.y+b.h) cand.push({el:el, idx:idx, area:b.w*b.h});
@@ -2713,7 +2608,8 @@ function applySnap(el, bounds, targets, bypass){
 }
 
 function onPointerDown(e){
-  if (!S.scene || e.button !== 0) return;
+  if (!S.scene || S.preview || e.button !== 0) return;
+  setTab(false);
   var stage = $("#stage");
   var p = faceCoords(e);
   var el = primaryEl();
@@ -2735,11 +2631,12 @@ function onPointerDown(e){
       return;
     }
     if (S.sel.indexOf(hit.id) < 0){
-      S.sel = [hit.id]; S.primary = hit.id;
+      S.sel = timeDigits().length===4 && timeDigits().some(d=>d.id===hit.id) && !timeDigits().some(d=>S.locks[d.id]) ? timeDigits().filter(isVisible).map(d=>d.id) : [hit.id]; S.primary = hit.id;
       render();
     } else {
       S.primary = hit.id;
     }
+    if(S.locks[hit.id]){render();return;}
     var cc = caps(hit);
     if (cc.move.ok){ startDrag(e, "move", null, S.sel.slice()); return; }
     // 不可移动的元素（例如背景）：点击 = 选中，拖动 = 从它开始框选
@@ -2771,21 +2668,25 @@ function startDrag(e, mode, handle, ids){
     before: els.map(function(el){ return {id:el.id, b:{x:el.bounds.x,y:el.bounds.y,w:el.bounds.w,h:el.bounds.h}}; }),
     targets: snapTargets(ids)
   };
-  pushUndo();                      // 整个拖动手势 = 一步撤销
+
   $("#stage").setPointerCapture(e.pointerId);
   e.preventDefault();
 }
 function onPointerMove(e){
   if (!S.scene) return;
   var p = faceCoords(e);
-  S.drag && (S.drag.bypass = e.altKey);
+  S.drag && (S.drag.bypass = e.altKey||!S.snapping);
   if (S.drag && S.drag.mode === "marquee"){
     S.marquee.x1 = p.x; S.marquee.y1 = p.y;
     S.drag.moved = Math.abs(p.x-S.drag.start.x) + Math.abs(p.y-S.drag.start.y) > 1;
-    render();
+    drawOverlay();
     return;
   }
   if (S.drag && (S.drag.mode === "move" || S.drag.mode === "resize")){
+    if(!S.drag.moved){
+      if(Math.hypot(p.sx-S.drag.startFace.sx,p.sy-S.drag.startFace.sy)<2)return;
+      pushUndo();
+    }
     // 拖动/缩放过程中暂停编辑记录与撤销入栈
     S.recordSuppress = true;
     if (S.drag.mode === "move"){
@@ -2793,10 +2694,12 @@ function onPointerMove(e){
       // bounds 增量（整串一起动时组心跟着动，逐元素各算各的会把整串拆散）。
       var dx = p.x - S.drag.startFace.x, dy = p.y - S.drag.startFace.y;
       var els = selectedEls(); if (!els.length) return;
-      var anchor = S.drag.startPaint.get(els[0].id) || S.drag.start.get(els[0].id);
+      var anchor=unionBounds(Array.from(S.drag.startPaint.values()));
       var box = { x:anchor.x+dx, y:anchor.y+dy, w:anchor.w, h:anchor.h };
       box = applySnap(els[0], box, S.drag.targets, S.drag.bypass);
       var want = { x: box.x - anchor.x, y: box.y - anchor.y };
+      if(S.drag.bypass)S.guides=[];
+      if(e.shiftKey){const axis=Math.abs(dx)>Math.abs(dy)?"x":"y";want[axis==="x"?"y":"x"]=0;S.guides=S.guides.filter(g=>g.axis===axis);}
       var t = CW.boundsDeltaForPaintedMove(S.scene, els, want, S.styleOverrides, S.drag.start);
       els.forEach(function(el){
         if (!caps(el).move.ok) return;              // 锁定元素不跟着动
@@ -2830,14 +2733,14 @@ function onPointerMove(e){
       setPainted(one, nb, true);
     }
     S.drag.moved = true;
-    render();
+    drawFace();syncStatus();
     return;
   }
   // 悬停
   var hit = hitElementAt(p.x, p.y);
   var id = hit ? hit.id : null;
   var el2 = primaryEl();
-  var overHandle = el2 && S.sel.length === 1 ? handleAt(p.sx, p.sy, el2) : null;
+  var overHandle = el2 && caps(el2).size.ok && S.sel.length === 1 ? handleAt(p.sx, p.sy, el2) : null;
   // 手柄 = 方向缩放；可拖动元素 = move；其余（背景/锁定/空白）= crosshair，
   // 因为在那些位置拖动就是框选。
   var cur = overHandle ? cursorFor(overHandle)
@@ -2883,7 +2786,7 @@ function onPointerUp(e){
       var y0 = Math.min(S.marquee.y0,S.marquee.y1), y1 = Math.max(S.marquee.y0,S.marquee.y1);
       var PRM = paintRectsMap().rects;
       S.sel = S.scene.elements.filter(function(el){
-        if (!isVisible(el) && !S.showHidden) return false;
+        if (el.kind==="background"||S.locks[el.id]||(!isVisible(el) && !S.showHidden)) return false;
         var b = PRM[el.id] || el.bounds;
         return b.x < x1 && b.x+b.w > x0 && b.y < y1 && b.y+b.h > y0;
       }).map(function(el){ return el.id; });
@@ -2900,9 +2803,8 @@ function onPointerUp(e){
     d.before.forEach(function(rec){
       var el = S.scene.element(rec.id); if (!el) return;
       var b = el.bounds;
-      var nb = { x:Math.round(b.x), y:Math.round(b.y),
-                 w:Math.max(MIN_SIZE, Math.round(b.w)), h:Math.max(MIN_SIZE, Math.round(b.h)) };
-      if (rec.b.x===nb.x && rec.b.y===nb.y && rec.b.w===nb.w && rec.b.h===nb.h) return;
+      var nb = roundedBounds(el,b);
+      if(b.x===nb.x&&b.y===nb.y&&b.w===nb.w&&b.h===nb.h)return;
       applyBounds(el, nb);                 // 取整并写回 config
     });
     S.recordSuppress = keep;
@@ -2930,6 +2832,7 @@ function setZoom(z, anchor){
   if (Math.abs(old - S.zoom) < 1e-6) return;
   var r = $("#face").getBoundingClientRect();
   var viewport = $("#viewport");
+  if(!anchor){const rect=viewport.getBoundingClientRect();anchor={x:rect.left+rect.width/2,y:rect.top+rect.height/2};}
   var fx = anchor ? (anchor.x - r.left)/old : null;
   var fy = anchor ? (anchor.y - r.top)/old : null;
   drawFace();
@@ -2949,9 +2852,9 @@ function fitZoom(){
   if (!S.scene) return;
   S.userZoomed = false;
   var vp = $("#viewport");
-  var pad = 48;
+  var pad = Math.min(96,Math.min(vp.clientWidth,vp.clientHeight)*.13);
   var z = Math.min((vp.clientWidth-pad)/S.scene.width, (vp.clientHeight-pad)/S.scene.height);
-  S.zoom = clamp(Math.floor(z*100)/100, 0.15, 8);
+  S.zoom = clamp(z, 0.15, 8);
   S.fitZoom = S.zoom;
   drawFace(); drawOverlay();
   $("#zoomVal").textContent = Math.round(S.zoom*100) + "%";
@@ -2960,17 +2863,18 @@ function fitZoom(){
 
 /* ============================================================== 时间机器 === */
 function syncTimeInputs(){
+  if($("#timeMachine").contains(document.activeElement)&&document.activeElement.type==="number")return;
   $("#tmHour").value = S.time.hour; $("#tmHourN").value = S.time.hour;
   $("#tmMin").value = S.time.minute; $("#tmMinN").value = S.time.minute;
   $("#tmSec").value = S.time.second; $("#tmSecN").value = S.time.second;
   $("#tmMonth").value = S.time.month; $("#tmDay").value = S.time.day;
   $("#tmWday").value = S.time.weekdayIndex;
-  $("#tmLive").textContent = S.live ? "实时 · 跟随本机时钟" : "手动（拖动滑杆即切到手动）";
+  $("#tmLive").textContent = "跟随本机时钟";
   $("#tmLive").title = "开启「实时」时预览跟随本机时钟；一旦拖动任何时间滑杆，会自动切换到手动并停在此刻。";
   $("#liveDot").classList.toggle("on", S.live);
   $("#btnLive").classList.toggle("on", S.live);
-  var d = new Date();
-  $("#clock").innerHTML = "本机 <b>" + pad2(d.getHours())+":"+pad2(d.getMinutes())+":"+pad2(d.getSeconds()) + "</b>";
+  $("#clock").classList.toggle("live",S.live);
+  $("#clock").textContent=(S.live?"实时 ":"模拟 ")+pad2(S.time.hour)+":"+pad2(S.time.minute)+":"+pad2(S.time.second);
 }
 function pad2(n){ return (n<10?"0":"")+n; }
 function bindTimeMachine(){
@@ -2982,7 +2886,7 @@ function bindTimeMachine(){
   function bind(sl, nm, key){
     var s = $(sl), n = $(nm);
     s.addEventListener("input", function(){ manual(); S.time[key] = num(s.value,0); n.value = s.value; render(); });
-    n.addEventListener("change", function(){ manual(); S.time[key] = num(n.value,0); s.value = n.value; render(); });
+    n.addEventListener("change", function(){ manual(); S.time[key]=clamp(Math.round(num(n.value,0)),0,+n.max);s.value=n.value=S.time[key]; render(); });
   }
   bind("#tmHour","#tmHourN","hour");
   bind("#tmMin","#tmMinN","minute");
@@ -3023,7 +2927,7 @@ function buildMetricRow(){
     inp.type = "text"; inp.style.width = "84px";
     var sample = sampleValueFor(item);
     inp.value = (S.values[item.id] != null) ? S.values[item.id] : sample;
-    inp.title = "值的元素 id：" + item.id;
+    inp.title = item.id0 ? "输入 -- 可预览暂无数据时的横杠" : "值的元素 id：" + item.id;
     inp.addEventListener("change", function(){
       S.values[item.id] = inp.value;
       render();
@@ -3074,7 +2978,7 @@ function paintTop(){
 /* ======================================================== 工程 保存 / 载入 === */
 function projectJSON(){
   return {
-    format:"coros-face-studio-project", version:1,
+    format:"coros-face-studio-project", version:1, dialId:S.dialId,
     face:{ name:S.info.m_name || S.zipName, zip:S.zipName, templateId:S.info.o_template_id || null,
            hasCompiledBin:!!(S.pkg && S.pkg.hasCompiledBin) },
     tree:S.tree,
@@ -3082,7 +2986,7 @@ function projectJSON(){
     geometry: S.geometry,                       // dir -> { elementId: {x,y,w,h} }（含无坐标键的元素）
     added: S.added,                             // dir -> { addItemId: true }（用户添加的元素，可移除）
     addItems: S.addItems,                       // dir -> { elementId: addItemId }（开关列表关回去用）
-    complication: S.complication || null,       // 预览用：控件槽显示哪一种数值
+    linkedSlot:S.linkedSlot, complication: S.complication || null,       // 预览用：控件槽显示哪一种数值
     artwork: S.artwork || null,                 // 导入的 CorosLink 工程底图（仅预览）
     bg: JSON.parse(JSON.stringify(S.bg || {})),  // 设计背景（导出时渲染成 background.png）
     backdropColor: S.backdropColor || null,
@@ -3092,9 +2996,17 @@ function projectJSON(){
     edits:S.edits                               // phase 2b 的重放输入
   };
 }
+function portableProject(){
+  const data=projectJSON();
+  const bytes=new Uint8Array(S.originalZip);
+  const parts=[];
+  for(let i=0;i<bytes.length;i+=32768)parts.push(String.fromCharCode(...bytes.subarray(i,i+32768)));
+  data.sourceZip=btoa(parts.join(""));
+  return data;
+}
 function saveProject(){
   if (!S.pkg){ toast("先打开一个表盘"); return; }
-  var data = projectJSON();
+  var data = portableProject();
   var blob = new Blob([JSON.stringify(data, null, 1)], {type:"application/json"});
   var a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
@@ -3108,6 +3020,7 @@ function saveProject(){
  * coroslink-project.json；同时选中配套的 .dat/.zip 时先打开表盘再导入。
  */
 async function handleProjectFiles(files){
+  await ready;
   if (!files.length) return;
   // 这一段是异步的：openZipFile(face) 一 await 就会让出帧，此时 state.scene 已经就绪、
   // 但工程里的设计状态（S.bg / configs / visibility…）还没应用。谁拿 state.scene 当"加载完成"
@@ -3120,13 +3033,14 @@ async function handleProjectFilesInner(files){
   if (!files.length) return;
   var face = files.filter(function(f){ return /\.(zip|dat)$/i.test(f.name); })[0];
   var jsons = files.filter(function(f){ return /\.json$/i.test(f.name); });
-  if (face) await openZipFile(face);
+  if (face && !(await openZipFile(face))) return;
   if (!jsons.length) return;
   for (var i=0;i<jsons.length;i++){
     var text = await jsons[i].text();
     var kind = null;
     try { kind = JSON.parse(text).format; } catch (err) { toast(jsons[i].name + " 不是 JSON"); continue; }
     if (kind === "coroslink-watchface-project") {
+      if(S.sample&&!face)await openFaceBytes(b64ToU8(window.studioDemo.zip),window.studioDemo.name);
       if (!S.pkg){ toast("请先打开表盘（可把 .dat/.zip 一起选中，或先点「打开表盘」）", 6000); return; }
       var proj = parseCorosLinkProject(text);
       var faceId = String((S.info && S.info.o_template_id) || "");
@@ -3163,31 +3077,37 @@ async function loadProject(file){
     var txt = await file.text();
     var d = JSON.parse(txt);
     if (d.format !== "coros-face-studio-project") throw new Error("不是本工具的工程文件");
-    if (!S.pkg) throw new Error("请先「打开表盘」载入对应的 ZIP，再载入工程");
-    S.configByTree = d.trees || {};
+    if(!d.trees || !Object.keys(d.trees).length) throw Error("工程中缺少分辨率配置");
+    if(d.sourceZip) await openFaceBytes(b64ToU8(d.sourceZip), d.face.zip);
+    if(!S.pkg || (d.face?.templateId && String(d.face.templateId)!==String(S.info.o_template_id)))throw Error("请同时打开匹配的 ZIP / DAT 表盘和工程");
+    S.sample=false;S.dialId=d.dialId;S.initialStyles=null;
+    S.configByTree = {...S.originalConfigs,...d.trees};
     S.geometry = d.geometry || {};
     S.added = d.added || {};
     S.addItems = d.addItems || {};
-    S.complication = d.complication || null;
+    S.linkedSlot=!!d.linkedSlot; S.complication = d.complication || null;
     S.artwork = d.artwork || null; S.backdropColor = d.backdropColor || "#000000";
-    if (d.bg) S.bg = d.bg;
+    S.bg = d.bg || {mode:"none"};
     loadBgImage();
     loadArtwork();
     S.tree = d.tree && S.pkg.resolutions.some(function(r){return r.dir===d.tree;}) ? d.tree : S.tree;
+    S.originalBounds={};
     S.live = !!d.live; S.time = d.time || S.time; S.values = d.values || {};
     S.backdrop = d.backdrop || "white";
     S.showCircle = d.showCircle !== false; S.showHidden = !!d.showHidden;
     S.circleMask = d.circleMask !== undefined ? !!d.circleMask : (d.showCircle !== false);
     S.clampCircle = d.clampCircle || "off";
     S.syncAll = d.syncAll !== false;
-    S.styleOverrides = d.styleOverrides || {}; S.visibility = d.visibility || {};
+    S.styleOverrides = d.styleOverrides || {};S.initialStyles=structuredClone(S.styleOverrides); S.visibility = d.visibility || {};
     S.locks = d.locks || {}; S.edits = d.edits || [];
     S.sel = []; S.primary = null;
     S.sceneCache = {}; S.undo = []; S.redo = [];
+    // Capture each tree's own unedited geometry before it can change via sync.
+    await ensureAllScenes();
     await ensureScene(S.tree, true);
     $("#backdrop").value = S.backdrop;
     paintTop(); buildMetricRow(); render(); syncPanels(); fitSoon();
-    toast("工程已载入（" + S.edits.length + " 条编辑记录）");
+    toast("工程已载入（" + S.edits.length + " 条编辑记录）");return true;
   } catch (err) {
     toast("载入失败：" + (err.message||err), 4000);
   }
@@ -3210,13 +3130,12 @@ function renderAddPicker(){
   var out = [];
   var okCount = cat.filter(function(x){ return !x.why; }).length;
   out.push('<h2>添加元素</h2>');
-  out.push('<div class="sub">当前分辨率 <b>' + esc(S.tree) + '</b>（' + S.scene.width + '×' + S.scene.height + '）· '
-    + '可添加 <b>' + okCount + '</b> 项，另有 ' + (cat.length - okCount) + ' 项候选项因缺少 config 键或贴图不可添加。'
-    + '清单由渲染器的数据表（FIXED_METRICS / COMPLICATIONS / CONTROL_STATUS / TIME_PARTS / DATE_PARTS）加上本树实际拥有的键与贴图推导，没有第二份手工列表。</div>');
+  out.push('<div class="sub">当前尺寸可添加 '+okCount+' 项。点击添加后，可直接在表盘上拖动。</div>');
   ADD_GROUPS.forEach(function(g){
-    var items = cat.filter(function(x){ return x.group === g; });
+    var items = cat.filter(function(x){ return x.group === g && !x.why; });
+    if(!items.length)return;
     out.push('<h3>' + g + (items.length ? ' · ' + items.length : '') + '</h3>');
-    if (!items.length){ out.push('<div class="sub">该分辨率已全部配置，没有可添加的项。</div>'); return; }
+
     items.forEach(function(item){
       var keysTxt = item.why ? "" : item.keys.map(function(k){ return k.key; }).join("  ");
       out.push('<div class="addRow">'
@@ -3261,8 +3180,7 @@ function renderAddPicker(){
   $("#addClose").onclick = function(){ $("#addModal").classList.remove("on"); };
   Array.prototype.forEach.call(card.querySelectorAll("[data-slot]"), function(btn){
     btn.onclick = function(){
-      S.complication = btn.dataset.slot;
-      rebuildCurrentTree().then(function(){ renderAddPicker(); render(); });
+      previewSlot(btn.dataset.slot).then(renderAddPicker);
     };
   });
   Array.prototype.forEach.call(card.querySelectorAll("[data-add]"), function(btn){
@@ -3277,6 +3195,11 @@ function renderAddPicker(){
 /** 添加并选中新元素（选中靠“重建后多出来的 element id”判断，不靠猜 id）。 */
 async function doAdd(item){
   if (!item || item.why) return;
+  if(S.linkedSlot&&item.complication){
+    if(item.complication.valueParts){toast("多段数据需要独立布局，请在原始模板中添加。");return;}
+    await setSlotOptions([...availableSlots(S.scene).map(c=>c.id),item.complication.id],item.complication.id);
+    $("#addModal").classList.remove("on");return;
+  }
   var before = {};
   S.scene.elements.forEach(function(e){ before[e.id] = 1; });
   var res = applyAdd(item);
@@ -3293,7 +3216,7 @@ async function doAdd(item){
   S.primary = S.sel.length ? S.sel[0] : null;
   S.addCatalogue = buildAddCatalogue(S.tree);
   renderAddPicker();
-  render();
+  $("#addModal").classList.remove("on");setTab(false);buildMetricRow();render();
   toast("已添加「" + item.label + "」，写入 " + item.keys.length + " 个键" + (fresh.length ? "（已选中）" : ""));
 }
 
@@ -3323,7 +3246,12 @@ function applyCircleClamp(el, bounds){
   return res.box;
 }
 function alignSelection(mode){
-  var els = selectedEls(); if (els.length < 2) return;
+  var els = selectedEls(); if(!els.length)return;
+  if(mode==="centerFace"||mode==="middleFace"){
+    const box=unionBounds(els.map(paintRectOf));pushUndo();
+    moveBy(mode==="centerFace"?(S.scene.width-box.w)/2-box.x:0,mode==="middleFace"?(S.scene.height-box.h)/2-box.y:0);render();return;
+  }
+  if(els.length<2)return;
   var PR = paintRectsMap().rects;
   var rectOf = function(el){ return PR[el.id] || el.bounds; };
   var box = unionBounds(els.map(rectOf));
@@ -3449,13 +3377,13 @@ function readImageAsDataUrl(file, cb){
 function openBgDialog(){
   var card = $("#bgCard");
   var bg = S.bg || {};
+  let bgEdit=false;
+
   var out = [];
   out.push('<h2>背景</h2>');
-  out.push('<div class="sub">这一层是<b>设计的一部分、可以导出</b>：导出时按每棵树的尺寸渲染成 PNG，'
-    + '写回该树的 <code>background.png</code>（<code>background_icon</code> / <code>background_icon_pos</code> 原本为空时会一并写上）。'
-    + '所以手表上的背景就是这里设的样子。</div>');
+  out.push('<p class="hint">背景会随工程保存，并按每种尺寸生成表盘背景图。</p>');
   function modes(){
-    return [["none","无（用表盘自带的背景）"],["color","纯色"],["gradient","两色渐变"],["image","导入图片"]];
+    return [["none","无（用表盘自带的背景）"],["color","纯色"],["gradient","两色渐变"],["pattern","极简图案"],["image","导入图片"]];
   }
   out.push('<div class="field"><label class="fixed">类型</label><div style="grid-column:2/-1;display:flex;gap:12px;flex-wrap:wrap">'
     + modes().map(function(m){
@@ -3474,13 +3402,20 @@ function openBgDialog(){
   out.push('<div class="field"><label class="fixed">图片</label><div style="grid-column:2/-1;display:flex;gap:8px;align-items:center">'
     + '<input type="file" id="bgFile" accept="image/*" style="flex:1">'
     + (bg.image ? '<span class="sub">' + esc(bg.name || "已导入") + '</span>' : '') + '</div><span></span></div>');
-  out.push('<div class="sub" style="margin-top:6px">角度：0° = 从左到右，90° = 从上到下（默认）。图片按 cover 铺满整棵树（和表盘自带背景图的贴法一致）。</div>');
+  out.push('<div class="sub">180° 从上到下，90° 从左到右。可在右侧的「极简图案」选择款式和配色。</div>');
   card.innerHTML = '<div id="bgBody">' + out.join("") + '</div>'
     + '<div id="bgActions"><button class="btn primary" id="bgClose">完成</button>'
     + '<button class="btn" id="bgClear">清除背景</button>'
     + '<span class="sub" style="margin:0 0 0 8px">改动立刻反映到画布，也会随工程 JSON 保存</span></div>';
+  function startBg(){if(!bgEdit){pushUndo();bgEdit=true;}}
+
+  $("#bgBody").addEventListener("input",function(e){
+    startBg();
+    const mode=({bgColor:"color",bgFrom:"gradient",bgTo:"gradient",bgAngle:"gradient"})[e.target.id];
+    if(mode){S.bg.mode=mode;card.querySelector('input[value="'+mode+'"]').checked=true;}
+  },true);
   $("#bgClose").onclick = function(){ $("#bgModal").classList.remove("on"); };
-  $("#bgClear").onclick = function(){ S.bg = Object.assign({}, S.bg, { mode:"none", image:null, name:"" }); S.bgImage = null; render(); openBgDialog(); };
+  $("#bgClear").onclick = function(){ startBg();S.bg = Object.assign({}, S.bg, { mode:"none", image:null, name:"" }); S.bgImage = null; render(); openBgDialog(); };
   Array.prototype.forEach.call(card.querySelectorAll('input[name=bgMode]'), function(r){
     r.onchange = function(){ if (r.checked) bgMode(r.value); };
   });
@@ -3627,13 +3562,14 @@ function renderImportDialog(){
     list.forEach(function(x){ out.push('<li' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(x) + '</li>'); });
     out.push('</ul>');
   }
+  out.push('<details><summary>导入详情 · '+p.applied.length+' 项可应用，'+p.ignored.length+' 项忽略</summary>');
   sect("将要导入（写进 config.txt / 贴图）", p.applied);
   sect("只能作为预览（导不出去，导出对话框里会再列一次）", p.previewOnly);
   sect("会被忽略（附原因）", p.ignored);
   out.push('<div class="sub" style="margin-top:8px">导入方式与 CorosLink 自己的语义一致：'
     + 'layoutOffsets 是作者空间（' + p.masterWidth + 'px）里的偏移，因此先在主分辨率应用，再按比例同步到 240/260/280；'
     + 'metricChanges 用渲染器表里的中心比例放置；separateAutoTime 折回四个位置键。'
-    + '工程里的 artwork 会作为预览底图，但它不在压缩包里，导出时不会带出去。</div>');
+    + '选择工程背景后，图片或底色会随 ZIP 导出。</div></details>');
   var hasProjBg = !!((d.artwork && d.artwork.dataUrl) || d.backgroundColor);
   var curBg = (S.bg && S.bg.mode && S.bg.mode !== "none") ? S.bg.mode : "none";
   var defaultBg = (hasProjBg && curBg === "none") ? "project" : "keep";
@@ -3731,6 +3667,30 @@ async function applyCorosLinkImport(proj){  var d = proj.design || {};
   // 1) 在主分辨率（作者空间）上工作：通常是 800 那棵
   var master = S.pkg.previewResolution();
   if (master && master.dir !== S.tree) await switchTree(master.dir);
+  // Link 的可选部件和固定数值有独立的开关。只修改模板中已有的键。
+  const ctl=d.controlComplicationEnabled||{};
+  const noColon=d.configAssetOverrides?.["config:colon_icon"]?.enabled===false;
+  const disabledIcon=key=>d.configAssetOverrides?.["config:"+key]?.enabled===false;
+  if(Object.keys(ctl).length||d.previewComplication||noColon){
+    const origin=S.tree;
+    S.complication=d.previewComplication||null;
+    S.sceneCache={};
+    const linked=availableSlots(S.scene).filter(c=>ctl[c.id]!==false);
+    S.linkedSlot=linked.length>0&&linked.every(c=>c.rects.length===1&&disabledIcon(c.prefix+"icon"));
+    for(const res of S.pkg.resolutions){
+      const sc=await ensureScene(res.dir,true), patch={};
+      for(const k of sc.config.keys()){
+        if(slotTypes.some(c=>ctl[c.id]===false&&k.startsWith(c.prefix)) || (/^control_.*_icon$/.test(k)&&disabledIcon(k)))patch[k]="";
+      }
+      if(S.linkedSlot){
+        const c=linked.find(c=>c.id===S.complication)||linked[0];
+        Object.assign(patch,slotPatch(sc,linked.map(v=>v.id),sc.config.get(c.rects[0]),sc.config.get(c.font)));
+      }
+      CW.setConfigValues(sc,patch);
+      S.configByTree[res.dir]=sc.configText;
+    }
+    S.sceneCache={};await ensureScene(origin);
+  }
   var idsBeforeMaster = S.scene.elements.map(function(e){ return e.id; });   // 用来认出新加的元素
 
   // 2) separateAutoTime：把「固件在 autoalign_time_rect 里排一段自动对齐时间」折成四个
@@ -3745,6 +3705,10 @@ async function applyCorosLinkImport(proj){  var d = proj.design || {};
       var fdir = S.pkg.resolutions[fi].dir;
       if (fdir !== S.tree) await ensureScene(fdir);
       var info = foldSeparateTime(fdir);
+      if(info&&noColon){
+        CW.setConfigValues(S.scene,{colon_icon:""});
+        S.configByTree[fdir]=S.scene.configText;
+      }
       if (info) folded.push(info);
     }
     await ensureScene(masterDir, true);      // 回到主分辨率，后面的步骤都在它上面做
@@ -3784,10 +3748,27 @@ async function applyCorosLinkImport(proj){  var d = proj.design || {};
       var g = CW.layoutGroupForConfigKey(ek[i]);
       if (g && offsets[g]) group = g;
     }
-    if (!group) return;
+    if(el.kind==="complication"&&offsets.complication)group="complication";
+    if(!group)return;
     if (caps(el).move.ok === false) return;
     var o = offsets[group];
-    applyBounds(el, { x: el.bounds.x + o.dx, y: el.bounds.y + o.dy, w: el.bounds.w, h: el.bounds.h }, true);
+    let dx=o.dx||0;
+    // Link scales each pair about its own centre. Our renderer scales the
+    // entire HHMM run, so invert that transform before storing its positions.
+    if(noColon && el.kind==="timeDigit" && ["hours","minutes"].includes(el.partId)){
+      const pair=S.scene.elements.filter(e=>e.partId===el.partId);
+      const original=S.foldReport?.find(f=>f.dir===S.tree);
+      const k=Number(d.timeStyles?.[el.partId]?.scale)||1;
+      if(original && pair.length===2 && k>0){
+        const glyph=original.glyph.w, mid=(original.rect.x0+original.rect.x1)/2;
+        const left=original.origin.x+(el.partId==="minutes"?2*glyph+original.colon:0);
+        const offset=((offsets.hours?.dx||0)+(offsets.minutes?.dx||0))/2;
+        const target=left+glyph+dx;
+        const cellCenter=mid+offset+(target-mid-offset)/k;
+        dx=Math.round(cellCenter-(el.slot==="high"?glyph:0))-el.bounds.x;
+      }
+    }
+    applyBounds(el, { x: el.bounds.x + dx, y: el.bounds.y + (o.dy||0), w: el.bounds.w, h: el.bounds.h }, true);
   });
   S.configByTree[S.tree] = S.scene.configText;
 
@@ -3803,6 +3784,8 @@ async function applyCorosLinkImport(proj){  var d = proj.design || {};
       var patch = {};
       if (st.scale != null) patch.scale = st.scale;
       if (st.fontFamily) patch.fontFamily = st.fontFamily;
+      if(st.fontWeight)patch.fontWeight=st.fontWeight;
+      if(st.fontStyle)patch.fontStyle=st.fontStyle;
       if (st.color) patch.color = st.color;
       // 字距没有 config 键：不应用、不静默，列进「已忽略」让用户知道
       if (st.letterSpacing != null && Math.abs(Number(st.letterSpacing)) > 1e-9) {
@@ -3817,6 +3800,12 @@ async function applyCorosLinkImport(proj){  var d = proj.design || {};
       if (S.scene.element(target)) setStyle(target, patch);
     });
   });
+  if(d.selectableMetricStyle){
+    const slotStyle=d.selectableMetricStyle;
+    const style=Object.fromEntries(STYLE_FIELDS.filter(k=>slotStyle[k]!=null).map(k=>[k,slotStyle[k]]));
+    S.scene.elements.filter(e=>e.kind==="complication").forEach(e=>setStyle(e.id,style));
+  }
+  if(d.staticSeparators?.dateSlash?.enabled===false)S.visibility.dateSeparator=false;
   Object.keys(d.layerColors || {}).forEach(function(id){
     var els = S.scene.elements.filter(function(e){ return e.id === id || e.kind === id || e.id.indexOf(id) === 0; });
     els.forEach(function(e){ setStyle(e.id, { color: d.layerColors[id] }); });
@@ -3903,15 +3892,26 @@ async function applyCorosLinkImport(proj){  var d = proj.design || {};
   }
   if (S.syncAll && S.edits.length) await applyEditsToOtherTrees();
   await ensureScene(S.tree, true);
-  render();
+  buildMetricRow();paintTop();render();fitSoon();
   return counts;
 }
 
 /* ================================================================ 快捷键 === */
 function onKeyDown(e){
+  if(document.querySelector("dialog[open]") || $("#loader").classList.contains("on"))return;
   var meta = e.metaKey || e.ctrlKey;
   var tag = (e.target.tagName||"").toLowerCase();
   var typing = tag === "input" || tag === "select" || tag === "textarea";
+  const modal=document.querySelector("#modal.on,#importModal.on,#exportModal.on,#bgModal.on,#addModal.on");
+  if(modal){if(e.key==="Escape")modal.classList.remove("on");return;}
+  if(typing&&e.key==="Escape"){e.target.blur();return;}
+  if(typing&&!(meta&&["s","0"].includes(e.key)))return;
+  if(!meta&&!typing){
+    if(e.code==="Space"&&e.target.tagName!=="BUTTON"){e.preventDefault();S.space=true;$("#viewport").classList.add("hand");return;}
+    const shortcut={h:"#pan",v:"#pointer",p:"#preview"}[e.key.toLowerCase()];
+    if(shortcut){$(shortcut).click();return;}
+    if(S.preview){if(e.key==="Escape")$("#preview").click();return;}
+  }
   if (meta && e.key.toLowerCase() === "z"){
     e.preventDefault();
     if (e.shiftKey) redo(); else undo();
@@ -3922,7 +3922,7 @@ function onKeyDown(e){
   if (meta && e.key.toLowerCase() === "a"){
     if (!S.scene) return;
     e.preventDefault();
-    S.sel = S.scene.elements.filter(function(el){ return isVisible(el) && !S.locks[el.id]; }).map(function(el){ return el.id; });
+    S.sel = S.scene.elements.filter(function(el){ return el.kind!=="background" && isVisible(el) && !S.locks[el.id]; }).map(function(el){ return el.id; });
     S.primary = S.sel.length ? S.sel[S.sel.length-1] : null;
     render(); return;
   }
@@ -3933,9 +3933,10 @@ function onKeyDown(e){
     return;
   }
   if (meta && e.key.toLowerCase() === "v"){
-    if (S.clip && S.sel.length){ pushUndo(); S.sel.forEach(function(id){ setStyle(id, S.clip); }); render(); toast("已粘贴样式"); }
+    if (S.clip && S.sel.length){ styleAll(S.clip);toast("已粘贴样式"); }
     return;
   }
+  if((e.key==="Delete"||e.key==="Backspace")&&S.sel.length){e.preventDefault();visAll(false);return;}
   var step = e.shiftKey ? NUDGE_BIG : NUDGE;
   if (e.key === "ArrowLeft"){ e.preventDefault(); pushUndo(); moveBy(-step, 0); render(); }
   else if (e.key === "ArrowRight"){ e.preventDefault(); pushUndo(); moveBy(step, 0); render(); }
@@ -3948,6 +3949,9 @@ function onKeyDown(e){
 function helpHTML(){
   return '<h2>快捷键与操作</h2><table>'
    + row2("点选元素","在画布上点击元素本体任意位置（整个包围盒都是热区）")
+   + row2("编辑四位时间","单击选中整组，双击单个数字可单独调整位置")
+   + row2("可切换部件","点击右侧按钮切换预览。展开「设置手表可选项目」更改导出的候选数据")
+   + row2("选择 / 平移 / 预览","V / H / P，按住空格临时平移")
    + row2("加选 / 减选","⌘ 或 ⇧ + 点击")
    + row2("框选","在空白处按住拖动")
    + row2("移动","拖动元素本体；⌥ 暂时关闭吸附")
@@ -4011,13 +4015,19 @@ async function buildScaleBakedTrees(scenes, overrides){
     var src = scenes[dir];
     if (!src) continue;
     var scene = await CW.buildScene(S.pkg, dir, { configText: src.configText, complication: S.complication || undefined });
+    // Working coordinates can contain fractions of a source pixel. Keep
+    // those until the final device position is calculated, including export.
+    scene.elements.forEach(el=>{
+      if(el.kind==="timeDigit" && ov[el.id]?.fontFamily && src.element(el.id))
+        el.bounds={...src.element(el.id).bounds};
+    });
     var groups = CW.fixedGlyphGroups(scene.elements, ov);
     var scaleOf = function(el){ var st = ov[el.id] || {}; var v = st.scale == null ? 1 : Number(st.scale); return isFinite(v) && Math.abs(v-1) > 1e-6 ? v : 1; };
     var touched = 0;
     var digitOneScale = 1;
     scene.elements.forEach(function(el){
       var sc = scaleOf(el);
-      if (sc === 1) return;
+      if (sc === 1 && !(el.kind==="timeDigit" && ov[el.id]?.fontFamily)) return;
       var b = el.bounds;
       if ((el.rectKeys || []).length){
         // W/H 放大、中心不动（固件在 rect 里居中，格子变大 + rect 变大才对齐）
@@ -4038,7 +4048,7 @@ async function buildScaleBakedTrees(scenes, overrides){
       }
       if ((el.posKeys || []).length){
         var sh = CW.glyphGroupShift(el, groups, ov);
-        if (sh.x || sh.y){
+        if (sh.x || sh.y || ov[el.id]?.fontFamily){
           CW.setElementBounds(scene, el.id, { x: b.x + sh.x, y: b.y + sh.y });
           touched++;
         }
@@ -4055,6 +4065,7 @@ async function buildScaleBakedTrees(scenes, overrides){
         touched++;
       }
     }
+    mirrorSlot(scene,scene.element("complication:0"));
     out.trees[dir] = scene.configText;
     out.scenes[dir] = scene;
     if (touched) out.count++;
@@ -4067,7 +4078,7 @@ function colorHint(el){
   var keys = (el.colorKeys || []).filter(Boolean);
   var present = keys.filter(function(k){ return S.scene && S.scene.config.has(k); });
   if (el.kind === "dateSeparator"){
-    return "颜色：日期分隔符由固件绘制，没有自己的颜色键 —— 无法导出（它会借用月份/日期的键，不能乱写）。";
+    return "颜色：日期分隔符没有自己的颜色键 —— 无法导出（它会借用月份/日期的键，不能乱写）。";
   }
   if (el.kind === "background" || el.kind === "progressArc"){
     return "颜色：该元素是贴图/弧形，config.txt 里没有文字颜色键 —— 无法导出。";
@@ -4151,6 +4162,7 @@ function projectExportableOverrides(overrides, keepScale, scene){
   Object.keys(overrides || {}).forEach(function(id){
     var o = overrides[id] || {};
     var p = Object.assign({}, o);
+    if (!keepScale && p.fontFamily) p.nativeCells=true;
     if (p.rotation) { dropped.push(id + "·旋转"); delete p.rotation; }
     if (p.opacity != null && Math.abs(num(p.opacity,1) - 1) > 1e-6) { dropped.push(id + "·不透明度"); delete p.opacity; }
     if (p.scale != null && Math.abs(num(p.scale,1) - 1) > 1e-6) {
@@ -4194,6 +4206,8 @@ function exportPainter(ctx, scene, styleOverrides, visibility, pixelScale){
 }
 
 async function openExportDialog(){
+  if(S.exportCtx?.busy)return;
+  S.exportCtx=null;
   if (!CX){ toast("未加载 coros-face-exporter.js（请确认它和本文件在同一目录）", 5000); return; }
   if (S.projLoading){
     showLoader("工程还在载入，等设计状态应用完…");
@@ -4203,6 +4217,7 @@ async function openExportDialog(){
     hideLoader();
   }
   if (!S.pkg){ toast("先打开一个表盘"); return; }
+  if(S.bg.mode==="image"&&!S.bgImage){toast("背景尚未加载，请等待图片显示后再导出");return;}
   showLoader("正在准备导出（回放同步编辑、建各树场景）…");
   // 冻结时间与数值：实时时钟每秒都在走，如果基准画布与导出用的是两个时刻，
   // 秒/分钟的差异会被误判成「导出不一致」。
@@ -4216,7 +4231,7 @@ async function openExportDialog(){
       var pending = S.edits.filter(function(e){
           return e.sync && (e.kind === "geometry" || e.kind === "add" || e.kind === "remove");
         })
-        .some(function(e){ return S.pkg.resolutions.some(function(r){ return r.dir !== S.tree && e.appliedTo.indexOf(r.dir) < 0; }); });
+        .some(function(e){ return S.pkg.resolutions.some(function(r){ return r.dir !== e.tree && e.appliedTo.indexOf(r.dir) < 0; }); });
       if (pending) await applyEditsToOtherTrees();
     }
     var scenes = await ensureAllScenes();
@@ -4260,7 +4275,8 @@ async function openExportDialog(){
     var input = {
       index: index,
       trees: bakedTrees ? Object.assign({}, S.configByTree, bakedTrees.trees) : S.configByTree,
-      originalConfigs: S.originalConfigs,
+      originalConfigs: S.originalConfigs,complication:activeSlot(),linkedSlot:S.linkedSlot,
+      slotColorKeys:S.linkedSlot?availableSlots(S.scene).map(c=>c.color):[],
       scenes: bakedTrees ? Object.assign({}, scenes, bakedTrees.scenes) : scenes,
       originalBounds: S.originalBounds,
       styleOverrides: S.styleOverrides, visibility: S.visibility,
@@ -4269,6 +4285,7 @@ async function openExportDialog(){
       refScenes: refScenes,
       scaleBake: bakeScale, scaleBaked: bakedTrees ? bakedTrees.baked : [],
       hasCompiledBin: !!S.pkg.hasCompiledBin, treeOrder: dirs,
+      previewDir:S.pkg.previewResolution().dir,
       faceName: (S.info && S.info.m_name) || S.zipName,
       time: frozenTime, values: frozenValues, beforeCanvases: beforeCanvases,
       // 设计意图：判据要按"设计里设了背景"来判，而不是按冻结下来的 paintBackground ——
@@ -4374,6 +4391,7 @@ async function buildVerifyDiagnostics(){
     backdrop: S.backdrop,
     bg: { mode: (S.bg || {}).mode || "none", color: (S.bg || {}).color || null,
           from: (S.bg || {}).from || null, to: (S.bg || {}).to || null, angle: (S.bg || {}).angle,
+          pattern: S.bg.mode==="pattern"?DialPatterns.options(S.bg):null,
           imageName: (S.bg || {}).name || null,
           imageNatural: S.bgImage ? [S.bgImage.naturalWidth, S.bgImage.naturalHeight] : null,
           source: "paintDesignBg() —— 导出侧 background.png 由它渲染，再叠上源包自带的 background.png" },
@@ -4430,18 +4448,9 @@ function renderExportDialog(){
   // 字号模式：放大烘焙 vs 安全模式。固件按每个字形 PNG 的尺寸排布，所以格子放大
   // 必须和 rect/位置一起改 —— 这两件事是一体的，这里写清楚。
   var bake = ctx.bakeScale !== false;
-  out.push('<h3>字号（缩放）</h3>');
-  out.push('<div style="display:flex;gap:10px;align-items:flex-start;margin:2px 0 6px">'
-    + '<label style="flex:0 0 auto;white-space:nowrap"><input type="checkbox" id="exBake"' + (bake ? ' checked' : '') + '> <b>放大烘焙</b>（与预览一致）</label>'
-    + '<span class="sub" style="flex:1">把字号倍数烘进字形贴图：<b>同一个字体文件夹、同样的文件名</b>，只把每个格子按倍数取整放大'
-    + '（例如 81×135 → 162×270）。固件是按每个字形 PNG 的尺寸排布的，所以放大格子必须同步改布局 ——'
-    + '本次导出会一起写进 config.txt：rect 类的 W/H 围绕原中心放大、绝对定位的时/分/秒高低位按整组重排（组心不动、互不重叠）、'
-    + '自动对齐时间的「1」步进按同一倍数放大。<br>关掉 = <b>安全模式</b>：按 1× 烘焙、布局一点不动，'
-    + '代价是预览里的放大不会带到手表上（手表上的数字会比预览小）。</span></div>');
-  out.push('<div class="sub">当前：' + (bake
-    ? '<b>放大烘焙</b> —— 字形格子与布局一起放大，导出后手表与预览一致。'
-    : '<b>安全模式</b> —— 字形尺寸与布局完全不动，放大的效果只留在预览里。') + '</div>');
-
+  out.push('<p><label><input type="checkbox" id="exBake"'+(bake?' checked':'')+'> 将字号和布局一起导出</label></p>');
+  if(inputSlots(ctx.input).length)out.push('<p>可切换部件 · '+inputSlots(ctx.input).join(' / ')+'</p>');
+  function inputSlots(input){return availableSlots(input.scenes[S.tree]).map(c=>esc(METRIC_LABEL[c.id]||c.id));}
   if (plan.hasCompiledBin) {
     out.push('<div class="verdict bad" style="margin-bottom:8px">⚠ 这个表盘带编译固件（watchface.bin / watchface_ota.bin）。'
       + '导出会原样保留这些 .bin，但手表很可能直接使用编译后的数据渲染，'
@@ -4460,7 +4469,7 @@ function renderExportDialog(){
       + '要让某个元素单独放大，请先给它指定一个独立的字体文件夹；或者让共用的这组元素用同一个缩放。</div>');
   }
 
-  out.push('<h3>将要写入的树</h3>');
+  out.push('<details><summary>写入详情 · '+plan.patched.length+' 种尺寸</summary>');
   if (!plan.patched.length) out.push('<div class="sub">没有任何改动，导出结果与原文件内容相同。</div>');
   plan.patched.forEach(function(p){
     var st = p.stats;
@@ -4503,17 +4512,13 @@ function renderExportDialog(){
   if (plan.notes.length){
     out.push('<h3>说明</h3><ul class="exList">');
     plan.notes.forEach(function(n){ out.push('<li>' + esc(n) + '</li>'); });
-    out.push('<li>日期分隔符（<code>/</code> 或中横线）由固件绘制，既不在 config.txt 也不在 background.png 里：'
-      + '导出后它会变回<b>固件默认样式</b>，本次对它的字符/颜色/位置改动都不会体现在手表上。</li>');
-
-    out.push('<li>导出包可以直接改名为 <code>.dat</code>，用 CorosLink 的「发送到 COROS」安装。</li>');
+    out.push('<li>用「启动表盘工坊.command」打开工坊后，可直接上传并生成手机安装二维码。也可将 ZIP 改名为 .dat，在 CorosLink 选择「发送到 COROS」。</li>');
     out.push('</ul>');
   }
 
-  out.push('<h3>无法导出的内容（按当前设计实时计算）</h3>');
-  out.push('<div class="sub" style="margin-bottom:4px"><b>界面只提供能写回 config 的项</b>：旋转、不透明度、字距都没有对应字段，'
-    + '属性面板里已经不再出现这些控件，预览也不再应用它们 —— 所以「预览显示的就是导出后得到的」。'
-    + '旧工程 JSON 里残留的这些字段会在载入时忽略并提示。</div>');
+  out.push('</details>');
+  out.push('<h3>无法导出的内容</h3>');
+  out.push('<div class="sub">界面只提供能写回 config 的项和可生成的字形。固件控制的显示效果可能有差异。</div>');
   if (!plan.unexportable.length) {
     out.push('<div class="sub">没有：当前设计里的每一项改动都能写进 config.txt 或字形贴图。</div>');
   } else {
@@ -4526,10 +4531,8 @@ function renderExportDialog(){
 
   out.push('<h3>导出前后一致性校验</h3>');
   var G = (CX && CX.VERIFY_GATE) || { iou: 0.97, match8: 0.995 };
-  if (!ctx.verify){
-    out.push('<div class="sub">点「导出为 .zip」后，这里会显示重新打开导出包后逐树的<b>判据明细</b>（值 / 阈值 / 是否参与判定）与逐元素墨迹框对比。</div>');
-    out.push('<div class="sub">判据：<b>掩码 IoU ≥ ' + G.iou + '</b>；有设计背景时再加一条 <b>逐像素一致率（±8/255）≥ '
-      + (G.match8 * 100).toFixed(1) + '%</b> —— alpha 掩码在“有设计背景”时会退化成整张表都是墨，那种情况只有逐像素才灵敏。</div>');
+  if(!ctx.verify){
+    out.push('<p class="sub">生成 ZIP 后，会重新读取每种尺寸，检查布局和预览是否一致。</p>');
   } else {
     var v = ctx.verify;
     // 结论直接用导出器算出来的 summary：判据与文案同一处，不会再出现“IoU 是 1.0000 却说 IoU < 0.97”
@@ -4552,7 +4555,7 @@ function renderExportDialog(){
       var cm = pick("match8", { key:"match8", value:t.match8, threshold:G.match8, pass:true, required:false });
       var cell = function(c, txt, isPct){
         if (isPct && typeof txt === "number") txt = (txt * 100).toFixed(2) + "%"; else if (txt == null) txt = "—";
-        return '<td' + (c.pass ? '' : ' style="color:#f0a0a0;font-weight:600"') + '>' + txt
+        return '<td' + (c.pass ? '' : ' style="color:#b41c25;font-weight:600"') + '>' + txt
           + '<br><span class="sub">阈值 ' + (isPct ? (c.threshold * 100).toFixed(1) + "%" : String(c.threshold))
           + (c.required === false ? ' · 参考' : '') + '</span></td>';
       };
@@ -4560,14 +4563,14 @@ function renderExportDialog(){
       out.push('<tr><td>' + esc(t.dir) + '</td><td>' + (sc ? sc.width + "×" + sc.height : "?") + '</td>'
         + cell(ci, t.iou.toFixed(4), false)
         + cell(cm, t.match8 != null ? (t.matchTol != null ? t.matchTol : t.match8) * 100 : null, true)
-        + '<td' + (cs.pass ? '' : ' style="color:#f0a0a0;font-weight:600"') + '>'
+        + '<td' + (cs.pass ? '' : ' style="color:#b41c25;font-weight:600"') + '>'
         + (cs.pass ? "完整" : "缺 " + cs.value + " 处") + (t.missingKeys && t.missingKeys.length
             ? '<br><span class="sub">' + esc(t.missingKeys.slice(0, 2).map(function (m) { return m.elementId + " 缺 " + m.key; }).join("、"))
               + (t.missingKeys.length > 2 ? " 等" : "") + '</span>' : '') + '</td>'
         + '<td>' + t.onlyBefore + '</td><td>' + t.onlyAfter + '</td>'
         + '<td>' + t.worstElementDelta.toFixed(2) + ' px</td>'
-        + '<td>' + (t.pass ? '<span style="color:#7fd3a3">通过</span>'
-                           : '<span style="color:#f0a0a0">' + esc(t.verdict || "未通过") + '</span>') + '</td></tr>');
+        + '<td>' + (t.pass ? '<span style="color:#137855">通过</span>'
+                           : '<span style="color:#b41c25">' + esc(t.verdict || "未通过") + '</span>') + '</td></tr>');
     });
     out.push('</table>');
     var dts = v.trees.filter(function(t){ return v.images[t.dir] && v.images[t.dir].diff; });
@@ -4608,11 +4611,13 @@ function renderExportDialog(){
     + (ctx.verify ? '<button class="btn' + (ctx.verify.ok ? '' : ' primary') + '" id="exDiag" title="'
         + (ctx.verify.ok ? '把校验基准/重渲染/差异图 + 设计/产出/方案/环境打成一个 zip' : '校验没过：打一个诊断包，一次就能定位差在哪') + '">'
         + (ctx.verify.ok ? '保存诊断包' : '⚠ 保存诊断包') + '</button>' : '')
+    + (ctx.verify?.ok && !ctx.busy ? '<button class="btn" id="exUpload">上传到 COROS</button>' : '')
     + '<button class="btn" id="exClose">关闭</button>'
     + '<span class="sub" style="margin:0 0 0 8px">' + esc(fname) + ' · ' + (ctx.result ? "已生成 " + ctx.result.bytes.length.toLocaleString() + " 字节" : "尚未生成") + '</span>'
     + '</div>';
   card.innerHTML = '<div id="exportBody">' + out.join("") + '</div>' + actions;
   var run = $("#exRun"); if (run) run.onclick = runExport;
+  if($("#exUpload"))$("#exUpload").onclick=()=>prepareUpload(ctx);
   var diag = $("#exDiag"); if (diag) diag.onclick = saveVerifyDiagnostics;
   var close = $("#exClose"); if (close) close.onclick = function(){ $("#exportModal").classList.remove("on"); };
   var bakeBox = $("#exBake");
@@ -4637,7 +4642,34 @@ async function saveVerifyDiagnostics(){
   } finally { hideLoader(); }
 }
 
-async function runExport(){
+// Preparing a local ZIP never submits it. The bridge checks device compatibility
+// before presenting a separate, explicit account and upload confirmation.
+async function prepareUpload(verified){
+  const bridge=window.CorosUpload;
+  if(!bridge)return toast("未载入上传模块，请用启动器重新打开工坊。");
+  if(!bridge.available())return bridge.instructions();
+  if(!S.scene||S.exportCtx?.busy)return;
+  const b=$("#btnUpload");
+  b.disabled=true;
+  try{
+    if(!verified){
+      S.exportCtx=null;
+      await openExportDialog();
+      if(!S.exportCtx)return;
+      verified=S.exportCtx;
+      await runExport(false);
+    }
+    if(verified!==S.exportCtx||!verified.result||!verified.verify?.ok){
+      toast("这份表盘未通过本地校验，请先检查导出结果。");
+      return;
+    }
+    $("#exportModal").classList.remove("on");
+    await bridge.show({bytes:verified.result.bytes,name:dialName(S.dialId)||verified.input.faceName});
+  }catch(err){toast(err.message||"无法打开上传窗口");}
+  finally{b.disabled=false;}
+}
+
+async function runExport(download){
   var ctx = S.exportCtx; if (!ctx || ctx.busy) return;
   ctx.busy = true; renderExportDialog();
   showLoader("正在写 ZIP 并校验…");
@@ -4650,12 +4682,14 @@ async function runExport(){
     ctx.result = out;
     ctx.plan = out.plan;
     // 下载
+    if(download!==false){
     var blob = new Blob([out.bytes], {type:"application/zip"});
     var url = URL.createObjectURL(blob);
     var a = document.createElement("a");
     a.href = url; a.download = out.fileName;
     document.body.appendChild(a); a.click();
     setTimeout(function(){ URL.revokeObjectURL(url); a.remove(); }, 4000);
+    }
     // 校验（同一个 painter，导出侧不带任何预览覆盖）
     var t2 = performance.now();
     input.backgroundWrites = (out.report && out.report.background) || [];
@@ -4671,7 +4705,7 @@ async function runExport(){
     });
     console.log("[导出校验总判定] " + ctx.verify.summary);
     if (!ctx.verify.ok) toast("导出完成，但未通过一致性校验 —— " + ctx.verify.summary + "（包已生成，可用；点「保存诊断包」可一次定位）", 9000);
-    else toast("导出完成：" + out.fileName + "（" + ctx.verify.summary + "）", 4000);
+    else if(download!==false)toast("导出完成：" + out.fileName + "（" + ctx.verify.summary + "）", 4000);
     ctx.savedPath = null;
   } catch (err) {
     console.error(err);
@@ -4684,11 +4718,550 @@ async function runExport(){
 }
 
 /* ================================================================== 初始化 === */
+/* 本地预设与可切换部件。每个候选值都写入模板自己的 control_* 键。 */
+const slotTypes = CW.COMPLICATIONS.filter(c=>c.id!=="barometer").map(c=>{
+  const base="control_"+(c.id==="battery"?"battery_level":c.controlPrefix);
+  return {id:c.id,base,font:base+"_font",color:base+"_font_color",
+    rects:(c.valueParts||[{}]).map(p=>base+(p.rectSuffix?"_"+p.rectSuffix:"")+"_rect"),
+    prefix:"control_"+c.controlPrefix+"_"};
+});
+const availableSlots = scene=>slotTypes.filter(c=>scene.config.get(c.font)&&c.rects.every(k=>rectConfigured(scene.config,k)));
+const activeSlot = ()=>S.scene?.element("complication:0")?.valueSource.id;
+const timeDigits = ()=>["hours.high","hours.low","minutes.high","minutes.low"].map(k=>S.scene.element("timeDigit:"+k)).filter(Boolean);
+const timeSelected = ()=>S.sel.length===4 && timeDigits().length===4 && timeDigits().every(e=>S.sel.includes(e.id));
+// Positions are proportions of the dial, independent of the source sprite size.
+function layoutTimeRow(cx,cy,pitch,extraGap=0){
+  const digits=timeDigits();
+  if(digits.length!==4||digits.some(d=>!caps(d).move.ok))throw Error("需要四个未锁定的时分数字");
+  pushUndo();
+  digits.forEach((el,i)=>{
+    const b=el.bounds;
+    applyBounds(el,{...b,x:(cx+((i-1.5)*pitch+Math.sign(i-1.5)*extraGap/2)/(effStyle(el).scale||1))*S.scene.width-b.w/2,y:cy*S.scene.height-b.h/2});
+  });
+  render();
+}
+function spaceTimeDigits(delta,middleOnly=false){
+  const digits=timeDigits();
+  if(digits.length!==4||digits.some(d=>!caps(d).move.ok))throw Error("需要四个未锁定的时分数字");
+  pushUndo();
+  // Shift each inner digit a full pixel so integer PNG placement always changes.
+  digits.forEach((digit,i)=>{
+    if(middleOnly && (i===0 || i===3))return;
+    const step=effStyle(digit).fontFamily?delta/(effStyle(digit).scale||1):delta*2;
+    const distance=middleOnly?Math.sign(i-1.5):i-1.5;
+    applyBounds(digit,{...digit.bounds,x:digit.bounds.x+distance*step});
+  });
+  render();
+}
+function selectLayers(ids){
+  S.sel=ids; S.primary=ids.at(-1)||null; setTab(false); S.preview=false; render();
+}
+function mirrorSlot(scene,el){
+  if(!S.linkedSlot||el?.id!=="complication:0")return;
+  const rect=scene.config.get(el.rectKeys[0]);
+  const patch={};
+  for(const c of availableSlots(scene))if(c.rects.length===1)patch[c.rects[0]]=rect;
+  CW.setConfigValues(scene,patch);
+}
+function slotPatch(scene, ids, anchor, font){
+  const patch={};
+  for(const c of slotTypes){
+    // Numeric slot, with no icons. Status icons are independent.
+    for(const k of scene.config.keys()) if(k.startsWith(c.prefix)) patch[k]="";
+    if(!ids.includes(c.id))continue;
+    if(c.rects.length!==1 || !scene.config.has(c.rects[0]) || !scene.config.has(c.font))throw Error("模板不支持 "+METRIC_LABEL[c.id]);
+    patch[c.rects[0]]=anchor;
+    patch[c.font]=font;
+  }
+  return patch;
+}
+async function setSlotOptions(ids, preview){
+  if(!Array.isArray(ids)||ids.some(id=>!slotTypes.some(c=>c.id===id)))throw Error("部件名称无效");
+  if(!ids.length || !ids.includes(preview))throw Error("至少保留一个预览部件");
+  const patches=[];
+  // Validate all resolutions before committing any of them.
+  for(const r of S.pkg.resolutions){
+    const sc=await CW.buildScene(S.pkg,r.dir,{configText:S.configByTree[r.dir],complication:S.complication||undefined});
+    const el=sc.element("complication:0");
+    if(!el)throw Error(r.width+" px 没有可用部件");
+    const patch=slotPatch(sc,ids,sc.config.get(el.rectKeys[0]),sc.config.get(el.fontKey));
+    CW.setConfigValues(sc,patch);
+    patches.push([r.dir,sc.configText]);
+  }
+  pushUndo();
+  for(const [key,value] of patches)S.configByTree[key]=value;
+  S.linkedSlot=true;
+  S.complication=preview;
+  delete S.visibility["complication:0"];
+  await rebuildCurrentTree();
+  buildMetricRow(); paintTop(); selectLayers(["complication:0"]);
+}
+async function previewSlot(id){
+  if(!availableSlots(S.scene).some(c=>c.id===id))throw Error("未启用该部件");
+  S.complication=id;
+  await rebuildCurrentTree();
+  buildMetricRow(); selectLayers(["complication:0"]);
+}
+function syncSlotPanel(){
+  const panel=$("#slotPanel");
+  const active=activeSlot();
+  panel.hidden=!active || (S.sel.length>0&&!S.sel.includes("complication:0"));
+  if(panel.hidden)return;
+  const ids=availableSlots(S.scene).map(c=>c.id);
+  panel.innerHTML='<h3>可切换部件 <span class="tag">预览</span></h3><div class="slotButtons"></div>';
+  for(const id of ids){
+    const b=ce("button","btn sm"+(id===active?" on":""));
+    b.innerHTML=(id==="heartRate"?studioIcon("heart"):id==="calories"?studioIcon("flame"):"")+esc(METRIC_LABEL[id]||id);
+    b.dataset.preview=id;
+    b.onclick=()=>previewSlot(id).catch(e=>toast(e.message));
+    panel.querySelector(".slotButtons").appendChild(b);
+  }
+  const opts=ce("details","slotOptions");
+  opts.innerHTML='<summary>设置手表可选项目</summary><p class="hint">应用后，所有尺寸共用选中的项目，只显示数字，沿用当前部件的位置和字体。原有图标及未选项目会移除，可撤销。</p>';
+  const choices=slotTypes.filter(c=>c.rects.length===1 && S.scene.config.has(c.font)&&S.scene.config.has(c.rects[0]));
+  const save=ce("button","btn","应用到全部尺寸");
+  for(const c of choices){
+    const label=chk(METRIC_LABEL[c.id],ids.includes(c.id),()=>save.disabled=!opts.querySelector("input:checked"));
+    label.firstChild.value=c.id; opts.appendChild(label);
+  }
+  save.onclick=async()=>{
+    const next=Array.from(opts.querySelectorAll("input:checked"),i=>i.value);
+    save.disabled=true;
+    try{await setSlotOptions(next,next.includes(active)?active:next[0]);toast("已更新可切换部件");}
+    catch(e){toast(e.message);save.disabled=false;}
+  };
+  opts.appendChild(save);
+  panel.append(opts);
+}
+const lowerDownLayout={
+  digits:[[.1625,.5],[.3835,.5],[.6165,.5],[.8375,.5]],scale:3.16,font:CW.tabularSarasa,weight:700,
+  top:.16,date:.84,smallScale:1.58,smallWeight:800,metricGap:1.2,calendarGap:.7
+};
+const dials=[
+  {id:"stripe",name:"赤纹",bg:{mode:"pattern",pattern:"facets",tones:1,ink:"#E33128",accent:"#FF932D"},...lowerDownLayout},
+  {id:"red",name:"赤夜",bg:{mode:"gradient",from:"#050001",to:"#920000",angle:180},...lowerDownLayout},
+  {id:"paper",name:"白昼",bg:{mode:"color",color:"#F4F1E8"},
+    digits:[[.216,.5],[.398,.5],[.602,.5],[.784,.5]],scale:2.22,font:"Helvetica Neue",weight:600,
+    hour:"#1D2124",minute:"#BF3F26",small:"#373531",top:.233,date:.767,smallScale:1.10},
+  {id:"solar",name:"落日",bg:{mode:"pattern",pattern:"eclipse",tones:2,ink:"#BB2010",accent:"#FF6B24"},
+    digits:[[.389,.342],[.611,.342],[.389,.658],[.611,.658]],scale:2.48,font:"DIN Condensed",weight:700,
+    hour:"#FFF4D6",minute:"#FFFFFF",small:"#FFEDCB",top:.119,date:.881,smallScale:1.05},
+  ...window.ExtraDials, ...window.InspiredDials
+];
+const demoTime={hour:12,minute:22,second:0,month:9,day:11,weekdayIndex:4};
+const demoValues={battery:"82",calories:"534",heartRate:"96"};
+const dialName=id=>dials.find(d=>d.id===id)?.name;
+let demoPkg;
+async function buildDial(pkg,r,d){
+  const sc=await CW.buildScene(pkg,r.dir);
+  const w=r.width, unit=d.smallScale*32/800;
+  const topX=d.topX??.5, dateX=d.dateX??.5;
+  // Keep the combined rows centred as the space between groups changes.
+  // Each row starts with 2 + 3 or 3 + 4 character cells, respectively.
+  const metricHalf=(d.metricGap??1.5)/2, calendarHalf=(d.calendarGap??1.5)/2,dayHalf=(d.dayGap??0)/2;
+  const rect=(cx,cy,width,height)=>rectValue({x:(cx-width/2)*w,y:(cy-height/2)*w,w:width*w,h:height*w});
+  const origin=Math.round(.3*w);
+  const patch={
+    ...slotPatch(sc,["heartRate","calories"],rect(topX+(1+metricHalf)*unit-origin/w,d.top,.23,.1),"11x20"),
+    rect_control1_pos:posValue({x:origin,y:0}),battery_level_rect:rect(topX-(1.5+metricHalf)*unit,d.top,.23,.1),battery_level_font:"11x20",
+    watchface_time_format:"0",colon_icon:"",time_second_high_pos:"",time_second_high_font:"",time_second_low_pos:"",time_second_low_font:"",
+    english_date_week_rect:rect(dateX-(2+calendarHalf+dayHalf)*unit,d.date,.16,.09),
+    english_date_month_rect:rect(dateX+(.5+calendarHalf-dayHalf)*unit,d.date,.09,.09),
+    english_date_day_rect:rect(dateX+(2.5+calendarHalf+dayHalf)*unit,d.date,.09,.09)
+  };
+  for(const k of sc.config.keys()) if(/^control_(bluetooth|no_disturb)_/.test(k))patch[k]="";
+  const file=sc.element("autoTime").font.folder.files[0];
+  const [xs,ys]=[0,1].map(i=>d.digits.map(p=>p[i]));
+  const mid=v=>(Math.min(...v)+Math.max(...v))/2;
+  const raw=(v,arr)=>w*(mid(arr)+(v-mid(arr))/d.scale);
+  const geometry={}, styles={};
+  ["hour_high","hour_low","minute_high","minute_low"].forEach((part,i)=>{
+    const id="timeDigit:"+part.replace("_","s.");
+    const box={x:raw(xs[i],xs)-file.width/2,y:raw(ys[i],ys)-file.height/2,w:file.width,h:file.height};
+    patch["time_"+part+"_pos"]=posValue(box);
+    patch["time_"+part+"_font"]=sc.config.get("autoalign_time_font");
+    geometry[id]=box;
+    styles[id]={fontFamily:d.font,fontWeight:d.weight,scale:d.scale,color:i<2?d.hour:d.minute};
+    if(d.italic)styles[id].fontStyle="italic";
+  });
+  for(const id of ["metric:battery","complication:0","weekday","dateMonth","dateDay"]){
+    const scale=id.includes(":")?d.smallScale:Number((d.smallScale*57/52).toFixed(4));
+    styles[id]={fontFamily:d.smallFont||"Sarasa Mono SC",fontWeight:d.smallWeight||700,scale,color:d.small};
+    if(d.italic&&d.smallFont===d.font)styles[id].fontStyle="italic";
+    if(d.dateColor&&!id.includes(":"))styles[id].color=d.dateColor;
+  }
+  CW.setConfigValues(sc,patch);
+  return {geometry,styles,text:sc.configText};
+}
+async function loadDefault(id="stripe"){
+  const data=window.studioDemo,d=dials.find(v=>v.id===id);
+  if(!data){$("#demo").disabled=true;return;}
+  if(!d)throw Error("未知表盘款式");
+  showLoader("正在载入"+d.name+"…");
+  try{
+    if(!S.sample){
+      await openFaceBytes(b64ToU8(data.zip),data.name);
+      demoPkg=S.pkg;
+      S.sample=true;S.live=false;S.time={...demoTime};S.values={...demoValues};
+      S.tree=S.pkg.previewResolution().dir;
+    }else pushUndo();
+    S.dialId=d.id;S.linkedSlot=true;S.complication=activeSlot()==="heartRate"?"heartRate":"calories";
+    S.bg={mode:"none",color:"#000000",from:"#050001",to:"#920000",angle:180,...d.bg};
+    loadBgImage();
+    S.styleOverrides={};S.geometry={};S.added={};S.addItems={};S.locks={};S.edits=[];
+    for(const r of S.pkg.resolutions){
+      const {text,geometry,styles}=await buildDial(S.pkg,r,d);
+      S.geometry[r.dir]=geometry;S.configByTree[r.dir]=text;
+      for(const [id,style] of Object.entries(styles))setStyle(id,style);
+    }
+    S.sceneCache={};S.originalBounds={};S.sel=[];S.primary=null;S.preview=false;S.exportCtx=null;
+    await ensureScene(S.tree,true);
+    S.initialStyles=structuredClone(S.styleOverrides);S.visibility={dateSeparator:false};
+    $("#search").value="";S.filter="";setTab(false);
+    paintTop();buildMetricRow();render();fitSoon();
+  }finally{hideLoader();}
+}
+// Both selectors use the same rendered preview, independent of workspace edits.
+const dialPreviews=new Map();
+function dialPreview(d){
+  if(!dialPreviews.has(d.id)){
+    dialPreviews.set(d.id,renderDialPreview(d).catch(e=>{dialPreviews.delete(d.id);throw e;}));
+  }
+  return dialPreviews.get(d.id);
+}
+async function renderDialPreview(d){
+  if(!demoPkg)demoPkg=await CW.openZip(b64ToU8(window.studioDemo.zip).buffer);
+  const r=demoPkg.previewResolution();
+  const {text,geometry,styles}=await buildDial(demoPkg,r,d);
+  const scene=await CW.buildScene(demoPkg,r.dir,{configText:text,complication:"calories"});
+  for(const [id,box] of Object.entries(geometry))scene.element(id).bounds=box;
+  const cv=ce("canvas");cv.width=cv.height=384;
+  const ctx=cv.getContext("2d");ctx.scale(384/scene.width,384/scene.height);
+  paintDesignBg(ctx,scene.width,scene.height,d.bg);
+  paintSceneInto(ctx,scene,makePaintState(scene,{time:{...demoTime,hour:10,minute:28},values:demoValues,
+    styleOverrides:styles,visibility:{dateSeparator:false},replaceBackground:true}));
+  return cv;
+}
+async function makeDialCard(d,inline){
+  const original=await dialPreview(d),cv=original.cloneNode();
+  cv.getContext("2d").drawImage(original,0,0);
+  const b=ce("button",inline?"inspiredTile":"dialTile");
+  if(inline)b.dataset.preset=d.id;
+  else{
+    b.dataset.dial=d.id;
+    b.dataset.group=window.InspiredDials.includes(d)?"inspired":"classic";
+  }
+  b.append(cv,ce("strong",null,d.name));
+  b.setAttribute("aria-pressed",d.id===S.dialId);
+  b.onclick=async()=>{
+    if(!S.sample&&!confirm("切换到内置款式将关闭当前工程。请先保存需要保留的修改。继续吗？"))return;
+    if(!inline)$("#gallery").close();
+    try{await loadDefault(d.id);}
+    catch(e){toast(e.message);}
+  };
+  return b;
+}
+async function fillInspiredCards(){
+  const cards=$("#inspiredCards");
+  for(const d of window.InspiredDials)cards.append(await makeDialCard(d,true));
+}
+async function openGallery(){
+  const dialog=$("#gallery"),cards=$("#dialCards");
+  const showGroup=group=>{
+    for(const b of $("#dialGroups").children)b.setAttribute("aria-pressed",b.dataset.group===group);
+    cards.dataset.group=group;
+    for(const tile of cards.children)tile.hidden=tile.dataset.group!==group;
+    dialog.scrollTop=0;
+  };
+  if(!cards.childElementCount){
+    for(const b of $("#dialGroups").children)b.onclick=()=>showGroup(b.dataset.group);
+    const tiles=document.createDocumentFragment();
+    for(const d of dials)tiles.append(await makeDialCard(d,false));
+    cards.replaceChildren(tiles);
+  }
+  for(const tile of cards.children)tile.setAttribute("aria-pressed",tile.dataset.dial===S.dialId);
+  showGroup(cards.querySelector('[aria-pressed="true"]')?.dataset.group||"classic");
+  dialog.showModal();
+}
+function setTab(data){
+  $("#dataPanel").hidden=!data; $("#design").hidden=data;
+  $("#designTab").classList.toggle("active",!data);$("#timeTab").classList.toggle("active",data);
+}
+function syncWorkspace(){
+  $("#sampleTag").hidden=!dialName(S.dialId);
+  $("#sampleTag").textContent=dialName(S.dialId)||"";
+  $("#workspace").hidden=!!S.sel.length && primaryEl()?.kind!=="background";
+  $("#dialTools").hidden=$("#workspace").hidden;
+  $("#selHead").hidden=!S.sel.length;
+  $("#layout").hidden=!S.sel.length;
+  $("#btnSnap").classList.toggle("on",S.snapping);
+  $("#preview").classList.toggle("on",S.preview);
+  $("#preview").innerHTML=studioIcon(S.preview?"close":"play")+(S.preview?"退出":"预览");
+  $("#backdrop").value=S.backdrop;
+  $("#btnGrid").classList.toggle("on",S.grid);
+  for(const [key,v] of Object.entries({btnCircle:S.circleMask,btnHidden:S.showHidden,syncSwitch:S.syncAll,btnLive:S.live})){
+    const b=$("#"+key);b.classList.toggle("on",!!v);b.setAttribute("role","switch");b.setAttribute("aria-checked",!!v);
+  }
+  const pending=S.edits.filter(e=>e.sync&&S.pkg.resolutions.some(r=>r.dir!==e.tree&&!e.appliedTo.includes(r.dir))).length;
+  $("#syncHint").textContent=S.syncAll?(pending?"有 "+pending+" 项布局更改，导出时自动同步。":"移动、添加和移除会在导出时按比例同步。"):"新布局仅用于当前尺寸。样式和背景仍全局生效。";
+  $("#syncBtn").disabled=!pending;
+  syncSlotPanel();syncTimeInputs();
+  if($("#workspace").hidden)return;
+  for(const b of $("#inspiredCards").children)b.setAttribute("aria-pressed",b.dataset.preset===S.dialId);
+  syncDialColors();
+  const bg=S.bg, card=$("#bgPreview");
+  card.style.backgroundColor=bg.mode==="color"?bg.color:S.backdrop==="white"?"#f7f7f8":"#12161e";
+  card.style.backgroundImage=bg.mode==="image"&&bg.image?.startsWith("data:image/")?'url("'+bg.image+'")':bg.mode==="gradient"?"linear-gradient("+bg.angle+"deg,"+bg.from+","+bg.to+")":"none";
+  $("#bgCaption").textContent=({none:"原始背景",gradient:"渐变 · "+bg.angle+"°",image:bg.name||"图片",color:bg.color})[bg.mode];
+  syncPatterns(bg);
+  const sw=$("#swatches");
+  const activeKey=JSON.stringify([bg.mode,bg.color,bg.from,bg.to,bg.name]);
+  if(sw.dataset.key===activeKey)return;
+  sw.dataset.key=activeKey;sw.replaceChildren();
+  for(const [name,from,to] of [["黑红","#050001","#920000"],["暮蓝","#020814","#1553a2"],["深绿","#03110e","#137765"],["紫色","#0f0321","#623899"],["琥珀","#170a05","#b55b07"],["纯黑","#000000"],["日照金山","mountain"],["原始背景","none"]]){
+    const b=ce("button","swatch");b.title=name;b.setAttribute("aria-label",name);
+    if(from==="mountain"&&!window.studioDemo)continue;
+    const mode=to?"gradient":from==="none"?"none":from==="mountain"?"image":"color";
+    b.style.background=to?"linear-gradient("+from+","+to+")":mode==="none"?"linear-gradient(135deg,#fff 47%,red 49%,red 51%,#fff 53%)":mode==="image"?'url("'+window.studioDemo.image+'") center':from;
+    b.classList.toggle("chosen",bg.mode===mode&&(to?bg.from===from&&bg.to===to:mode==="color"?bg.color===from:mode==="image"?bg.name===name:true));
+    b.onclick=()=>{pushUndo();S.bg={...S.bg,mode,...(to?{from,to,angle:180}:mode==="image"?{image:window.studioDemo.image,name}:{color:mode==="color"?from:"#000000"})};loadBgImage();render();};
+    sw.appendChild(b);
+  }
+}
+const colorLayers={
+  hour:["timeDigit:hours.high","timeDigit:hours.low"],
+  minute:["timeDigit:minutes.high","timeDigit:minutes.low"],
+  small:["metric:battery","complication:0"],
+  dateColor:["weekday","dateMonth","dateDay"]
+};
+const colorLabels={hour:"小时",minute:"分钟",small:"数据",dateColor:"日期",
+  color:"底色",from:"起色",to:"终色",ink:"主色",accent:"辅色"};
+// Each scheme has two foreground inks, a dark ground and a deeper tint for gradients and patterns.
+const colorSets=[
+  ["霓紫","#E2DCFF","#A48BFF","#0F0920","#5630AB"],
+  ["橘红","#FFB14A","#FF5374","#140408","#A41C28"],
+  ["日光","#FFF4CD","#FFCA47","#181008","#92500C"],
+  ["荧绿","#EDFFB7","#C2FA34","#0A1004","#436713"],
+  ["薄荷","#C3FFF3","#38F1BC","#001716","#006653"],
+  ["冰川","#D6F6FF","#54BFFF","#02112A","#154E97"],
+  ["莓粉","#FFD9EB","#FF77B7","#200919","#911955"],
+  ["银灰","#FFFFFF","#BFC6D3","#050608","#424957"]
+];
+function paletteFields(){
+  const bg=S.bg;
+  if(bg.mode==="color")return ["color"];
+  if(bg.mode==="gradient")return ["from","to"];
+  if(bg.mode==="pattern")return bg.tones===2?["ink","accent"]:["ink"];
+  return [];
+}
+function colorTargets(key){
+  return colorLayers[key].map(id=>S.scene?.element(id)).filter(el=>el&&caps(el).color.ok);
+}
+function applyColors(patch,record=true){
+  if(record)pushUndo();
+  for(const [key,color] of Object.entries(patch)){
+    if(colorLayers[key]){
+      for(const el of colorTargets(key))setStyle(el.id,{color});
+    }else S.bg[key]=color;
+  }
+  S.exportCtx=null;
+  render();
+}
+function schemeColors([,a,b,ground,tint]){
+  const colors={hour:a,minute:b,small:a,dateColor:b};
+  const bg=S.bg;
+  if(bg.mode==="color")colors.color=ground;
+  if(bg.mode==="gradient")Object.assign(colors,{from:ground,to:tint});
+  if(bg.mode==="pattern"){
+    if(bg.pattern==="press"){
+      // The digits sit on paper shapes, while both data rows sit on black.
+      Object.assign(colors,{hour:"#070305",minute:"#070305",ink:a,accent:b});
+    }else Object.assign(colors,{ink:tint,accent:ground});
+  }
+  return colors;
+}
+function bindColorInputs(group,label,change){
+  const picker=ce("input"),hex=ce("input");
+  picker.type="color";hex.type="text";hex.maxLength=7;
+  picker.setAttribute("aria-label",label);hex.setAttribute("aria-label",label+"色值");
+  let editing=false;
+  picker.oninput=()=>{hex.value=picker.value.toUpperCase();change(picker.value,!editing);editing=true;};
+  picker.onchange=picker.onblur=()=>{editing=false;};
+  hex.onchange=()=>{
+    const raw=hex.value.trim();
+    const value=normaliseHex(raw.startsWith("#")?raw:"#"+raw);
+    hex.value=(value||picker.value).toUpperCase();
+    if(value)change(value,true);
+    else toast("请输入十六进制色值，例如 #FF5374");
+  };
+  hex.onkeydown=e=>{if(e.key==="Enter")hex.blur();};
+  group.append(picker,hex);
+}
+function bindDialColors(){
+  for(const set of colorSets){
+    const [name,a,b]=set,button=ce("button","swatch");
+    button.setAttribute("aria-label",name);button.title=name;
+    button.style.background="linear-gradient(135deg,"+a+" 50%,"+b+" 50%)";
+    button.onclick=()=>applyColors(schemeColors(set));
+    $("#colorSets").append(button);
+  }
+  for(const [key,label] of Object.entries(colorLabels)){
+    const group=ce("div","ink");group.id="dial-"+key;
+    group.append(ce("span",null,label));
+    bindColorInputs(group,label,(color,record)=>applyColors({[key]:color},record));
+    $("#colorFields").append(group);
+  }
+  $("#resetColors").onclick=()=>{
+    const d=dials.find(d=>d.id===S.dialId);
+    const patch={hour:d.hour,minute:d.minute,small:d.small,dateColor:d.dateColor||d.small};
+    // Keep any user-chosen image, pattern and gradient direction intact.
+    if(d.bg.mode===S.bg.mode){
+      for(const key of paletteFields())if(d.bg[key])patch[key]=d.bg[key];
+    }
+    applyColors(patch);
+  };
+}
+function syncDialColors(){
+  const fields=paletteFields(),values={};
+  for(const key of Object.keys(colorLabels)){
+    const group=$("#dial-"+key);
+    const targets=colorLayers[key]?colorTargets(key):[];
+    group.hidden=!targets.length&&!fields.includes(key);
+    if(group.hidden)continue;
+    const colors=targets.length?targets.map(el=>effStyle(el).color):[S.bg[key]];
+    const unique=new Set(colors.map(c=>(normaliseHex(c)||"#FFFFFF").toUpperCase()));
+    const picker=group.querySelector('[type=color]'),hex=group.querySelector('[type=text]');
+    const value=[...unique][0];
+    values[key]=unique.size===1?value:"";
+    if(picker.value!==value.toLowerCase())picker.value=value;
+    hex.placeholder="混合";
+    if(document.activeElement!==hex)hex.value=values[key];
+  }
+  $("#dialColors").hidden=!Object.keys(values).length;
+  $("#resetColors").hidden=!dialName(S.dialId);
+  const buttons=$("#colorSets").children;
+  colorSets.forEach((set,i)=>{
+    const patch=schemeColors(set);
+    const on=Object.entries(values).every(([key,value])=>patch[key]===value);
+    buttons[i].classList.toggle("chosen",on);
+    buttons[i].setAttribute("aria-pressed",on);
+  });
+}
+function setPattern(patch,record=true){
+  if(record)pushUndo();
+  S.bg={...S.bg,mode:"pattern",...DialPatterns.options({...S.bg,...patch})};
+  loadBgImage();render();
+}
+function bindPatterns(){
+  for(const [pattern,name] of Object.entries(DialPatterns.names)){
+    const b=ce("button","patternTile");
+    b.dataset.pattern=pattern;
+    b.append(ce("span",null,name));
+    b.onclick=()=>setPattern({pattern});
+    $("#patterns").append(b);
+  }
+  for(const tones of [1,2]){
+    const b=ce("button",null,tones===1?"单色":"双色");
+    b.dataset.tones=tones;
+    b.onclick=()=>setPattern({tones});
+    $("#toneModes").append(b);
+  }
+  for(const [key,label] of [["ink","主色"],["accent","辅色"]]){
+    const group=ce("div","ink");group.id="color-"+key;
+    bindColorInputs(group,"图案"+label,(color,record)=>setPattern({[key]:color},record));
+    $("#inks").append(group);
+  }
+  for(const [label,ink,accent] of [["朱红","#E33128","#FF932D"],["海蓝","#1766DA","#32EAD9"],["松绿","#048461","#B2E94C"],["靛紫","#4433DD","#F955C7"],["焦糖","#AC4817","#FFDE84"],["银灰","#758196","#D9EBFF"],["暗红","#88040F","#F95135"]]){
+    const b=ce("button","swatch");b.title=label;b.setAttribute("aria-label",label);
+    b.dataset.ink=ink;b.dataset.accent=accent;
+    b.onclick=()=>setPattern({ink,accent});$("#patternColors").append(b);
+  }
+}
+function syncPatterns(bg){
+  const opts=DialPatterns.options(bg), enabled=bg.mode==="pattern";
+  // The selected tile changes independently of the palette shared by all tiles.
+  const key=JSON.stringify([opts.tones,opts.ink,opts.tones===2?opts.accent:null]);
+  const tiles=$("#patterns");
+  const changed=tiles.dataset.preview!==key;
+  tiles.dataset.preview=key;
+  for(const b of tiles.children){
+    const pattern=b.dataset.pattern;
+    if(changed)b.style.backgroundImage='url("'+DialPatterns.thumbnail({...opts,pattern})+'")';
+    b.setAttribute("aria-pressed",enabled&&opts.pattern===pattern);
+  }
+  $("#patternSettings").hidden=!enabled;
+  if(!enabled)return;
+  $("#bgCaption").textContent=DialPatterns.names[opts.pattern]+(opts.tones===2?" · 双色":" · 单色");
+  const card=$("#bgPreview");
+  card.style.backgroundImage=tiles.querySelector('[aria-pressed="true"]').style.backgroundImage;
+  for(const b of $("#toneModes").children)b.setAttribute("aria-pressed",+b.dataset.tones===opts.tones);
+  $("#color-accent").hidden=opts.tones!==2;
+  for(const k of ["ink","accent"]){
+    const [picker,hex]=$("#color-"+k).children;
+    if(picker.value!==opts[k].toLowerCase())picker.value=opts[k];
+    if(document.activeElement!==hex)hex.value=opts[k].toUpperCase();
+  }
+  for(const b of $("#patternColors").children){
+    const {ink,accent}=b.dataset;
+    b.style.background=opts.tones===1?ink:"linear-gradient(135deg,"+ink+" 50%,"+accent+" 50%)";
+    b.classList.toggle("chosen",opts.ink.toUpperCase()===ink&&(opts.tones===1||opts.accent.toUpperCase()===accent));
+  }
+}
+function bindWorkspace(){
+  bindDialColors();
+  bindPatterns();
+  $("#design").insertBefore(ce("div","sect"),$("#propsWrap")).id="slotPanel";
+  $("#stage").addEventListener("dblclick", e=>{
+    if(S.preview||S.pan)return;
+    const p=faceCoords(e),el=hitElementAt(p.x,p.y);
+    if(el)selectLayers([el.id]);
+  });
+  $("#designTab").onclick=()=>setTab(false);
+  $("#openTime").onclick=$("#timeTab").onclick=()=>setTab(true);
+  $("#deselect").onclick=()=>selectLayers([]);
+  $("#syncSwitch").onclick=()=>{S.syncAll=!S.syncAll;render();};
+  $("#syncBtn").onclick=async()=>{pushUndo();showLoader("正在同步布局…");try{await applyEditsToOtherTrees();}finally{hideLoader();}};
+  $("#btnSnap").onclick=()=>{S.snapping=!S.snapping;render();};
+  $("#btnGrid").onclick=()=>{S.grid=!S.grid;S.preview=false;render();};
+  $("#preview").onclick=()=>{S.preview=!S.preview;render();};
+  $("#demo").innerHTML=studioIcon("clock")+"极简表盘";
+  $("#demo").onclick=$("#btnDials").onclick=()=>openGallery().catch(e=>toast(e.message));
+  $("#closeGallery").onclick=()=>$("#gallery").close();
+  $("#changeImage").onclick=()=>$("#imageInput").click();
+  $("#imageInput").onchange=e=>{
+    const f=e.target.files[0]; if(!f)return;
+    e.target.value="";
+    readImageAsDataUrl(f,url=>{pushUndo();S.bg={...S.bg,mode:"image",image:url,name:f.name};loadBgImage();render();});
+  };
+  const vp=$("#viewport");
+  function mode(pan){S.pan=pan;vp.classList.toggle("hand",pan);$("#pan").classList.toggle("on",pan);$("#pointer").classList.toggle("on",!pan);}
+  $("#pan").onclick=()=>mode(true);$("#pointer").onclick=()=>{mode(false);if(S.preview)$("#preview").click();};
+  let hand=null;
+  vp.addEventListener("pointerdown",e=>{
+    if(S.pan||S.space||e.button===1){
+      e.preventDefault();e.stopPropagation();vp.setPointerCapture(e.pointerId);
+      hand={x:vp.scrollLeft+e.clientX,y:vp.scrollTop+e.clientY};
+    }else if(e.target===vp&&!S.preview)selectLayers([]);
+  },true);
+  vp.addEventListener("pointermove",e=>{if(hand){vp.scrollLeft=hand.x-e.clientX;vp.scrollTop=hand.y-e.clientY;}});
+  vp.addEventListener("lostpointercapture",()=>hand=null);
+  const release=()=>{S.space=false;mode(S.pan);};
+  window.addEventListener("keyup",e=>{if(e.code==="Space")release();});
+  window.addEventListener("blur",release);
+  for(const [attr,names] of Object.entries({al:["左对齐","水平中","右对齐","顶对齐","垂直中","底对齐","水平居中","垂直居中"],ds:["横间隙","横等距","纵间隙","纵等距"],fc:["靠左","靠右","靠上","靠下"]})){
+    document.querySelectorAll("[data-"+attr+"]").forEach((b,i)=>{b.textContent=names[i];b.dataset.label=b.title;});
+  }
+  $("#listWrap").addEventListener("mouseover",e=>{
+    const id=e.target.closest(".row:not(.off)")?.dataset.id;
+    if(S.hover!==id){S.hover=id;drawOverlay();}
+  });
+  $("#listWrap").onmouseleave=$("#stage").onmouseleave=()=>{S.hover=null;if(!S.drag)drawOverlay();};
+}
+
 function bindUI(){
   $("#btnOpen").onclick = function(){ $("#fileInput").click(); };
   $("#fileInput").addEventListener("change", function(e){
-    var f = e.target.files && e.target.files[0];
-    if (f) openZipFile(f);
+    handleProjectFiles(Array.from(e.target.files || []));
     e.target.value = "";
   });
   $("#projInput").addEventListener("change", function(e){
@@ -4698,7 +5271,7 @@ function bindUI(){
   });
   $("#btnSave").onclick = saveProject;
   $("#btnLoad").onclick = function(){
-    if (!S.pkg){ toast("先「打开表盘」再载入工程"); return; }
+
     $("#projInput").click();
   };
   $("#btnUndo").onclick = undo;
@@ -4707,6 +5280,7 @@ function bindUI(){
   $("#btnNow").onclick = function(){ resetClock(); render(); };
   $("#btnHelp").onclick = function(){ $("#modalCard").innerHTML = helpHTML(); $("#modal").classList.add("on"); };
   $("#btnExport").onclick = openExportDialog;
+  $("#btnUpload").onclick = ()=>prepareUpload();
   $("#btnAdd").onclick = openAddPicker;
   $("#addModal").onclick = function(e){ if (e.target.id === "addModal") $("#addModal").classList.remove("on"); };
   $("#importModal").onclick = function(e){ if (e.target.id === "importModal") $("#importModal").classList.remove("on"); };
@@ -4723,8 +5297,8 @@ function bindUI(){
     var n = S.sel.length;
     var canAlign = n >= 2, canDist = n >= 3, canFace = n >= 1, canRing = n >= 2;
     Array.prototype.forEach.call(document.querySelectorAll("#alignBar [data-al]"), function(b){
-      b.disabled = !canAlign;
-      b.title = canAlign ? b.title.replace(/（.*$/, "") + "（已选 " + n + " 个）" : "对齐需要至少 2 个元素（当前 " + n + " 个）";
+      b.disabled = b.dataset.al.endsWith("Face")?!canFace:!canAlign;
+      b.title=b.disabled?"至少选择两个图层":b.dataset.label;
     });
     Array.prototype.forEach.call(document.querySelectorAll("#alignBar [data-ds]"), function(b){
       b.disabled = !canDist;
@@ -4734,9 +5308,7 @@ function bindUI(){
     var rr = $("#rgRun"); if (rr) { rr.disabled = !canRing; rr.title = canRing ? "把选中的 " + n + " 个元素沿圆周等角排布" : "沿圆周排布需要至少 2 个元素（当前 " + n + " 个）"; }
     var cs = $("#clampSel"); if (cs && cs.value !== (S.clampCircle || "off")) cs.value = S.clampCircle || "off";
     var hint = $("#alignHint");
-    if (hint) hint.textContent = n === 0 ? "先在画布或在左栏选元素；对齐要 ≥2、分布要 ≥3。"
-      : (n === 1 ? "已选 1 个：可以贴表盘 / 居中到圆心；对齐要 ≥2、分布要 ≥3。"
-      : (n === 2 ? "已选 2 个：对齐可用；分布要 ≥3。" : "已选 " + n + " 个：对齐 / 分布 / 沿圆周都可用。"));
+    if (hint) hint.textContent = n<2?"多选可对齐，选择三个以上可等距分布。":"按住 Shift 点击可加选或减选。";
     var rEl = $("#rgR");
     if (rEl && !rEl.value){
       var sc = S.scene; if (sc) rEl.value = Math.round(Math.min(sc.width, sc.height)*0.42);
@@ -4767,7 +5339,7 @@ function bindUI(){
   $("#bgModal").onclick = function(e){ if (e.target.id === "bgModal") $("#bgModal").classList.remove("on"); };
   $("#btnCircle").onclick = function(){
     S.circleMask = !S.circleMask;
-    S.showCircle = S.circleMask;              // 遮罩开=不画虚线；关=画虚线参考（旧行为）
+    S.showCircle = true;              // 遮罩开=不画虚线；关=画虚线参考（旧行为）
     $("#btnCircle").classList.toggle("on", S.circleMask);
     $("#btnCircle").textContent = S.circleMask ? "圆形遮罩" : "虚线参考圆";
     toast(S.circleMask ? "圆形遮罩已开：圆外内容会被裁掉（手表上本来也看不见）" : "遮罩已关：退回虚线参考圆，圆外内容照常显示", 3500);
@@ -4781,6 +5353,8 @@ function bindUI(){
     var row = e.target.closest(".row"); if (!row) return;
     var id = row.dataset.id;
     var act = e.target.dataset ? e.target.dataset.act : null;
+    if(row.classList.contains("off")&&act!=="enable"){row.querySelector("[data-act=enable]").click();return;}
+    setTab(false);S.preview=false;
     if (act === "enable"){
       // 未启用项：一键启用（和「添加」菜单里的同名项走同一条路）
       var item = (buildAddCatalogue(S.tree) || []).filter(function(x){ return x.id === e.target.dataset.add; })[0];
@@ -4803,7 +5377,7 @@ function bindUI(){
       return;
     }
     if (act === "lock"){
-      S.locks[id] = !S.locks[id];
+      pushUndo();S.locks[id] = !S.locks[id];
       render();
       return;
     }
@@ -4814,7 +5388,7 @@ function bindUI(){
     } else {
       S.sel = [id];
     }
-    if (S.sel.length) S.primary = id;
+    if (S.sel.length) S.primary = S.sel.at(-1);
     else S.primary = null;
     render();
   });
@@ -4847,7 +5421,7 @@ function bindUI(){
     handleProjectFiles(ok);
   });
 
-  document.fonts && document.fonts.ready && document.fonts.ready.then(function(){ _fontCache = {}; });
+  document.fonts && document.fonts.ready && document.fonts.ready.then(function(){ _fontCache = Object.create(null); });
 }
 
 /* ---- 实时时钟：秒变化时才重绘 ---- */
@@ -4864,12 +5438,13 @@ function tick(){
     S.time = t;
     if (changed){ drawFace(); syncTimeInputs(); }
   }
-  syncTimeInputs();
 }
 
 /* ---- 对外 API（供下一阶段的导出层与自动化使用） ---- */
 window.CorosFaceStudio = {
-  version:"2a",
+  version:"4",loadPreset:loadDefault,dials,layoutTimeRow,spaceTimeDigits,portableProject,previewSlot,setSlotOptions,availableSlots:()=>availableSlots(S.scene).map(c=>c.id),
+  switchTree,selectLayers,moveBy,styleAll,visAll,alignSelection,handleProjectFiles,applyCorosLinkImport,
+  runExport,loadBgImage,paintRectOf,renderTreeToCanvas,labelCN,caps,activeSlot,
   state:S,
   getScene:function(){ return S.scene; },
   getProject:projectJSON,
@@ -4900,9 +5475,13 @@ window.CorosFaceStudio = {
 };
 
 bindUI();
+bindWorkspace();
 bindTimeMachine();
 syncTimeInputs();
 tick();
+var ready = loadDefault().catch(e=>{console.error(e); toast("无法载入示例，请打开表盘文件");});
+window.CorosFaceStudio.ready=ready;
+ready.then(fillInspiredCards).catch(e=>toast("无法载入灵感系列："+e.message));
 })();
 </script>
 </body>

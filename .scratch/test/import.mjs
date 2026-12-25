@@ -26,16 +26,16 @@ import { pageZipGate } from "./zipgate.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..", "..");
-const OUT = path.join(__dirname, "out", "export");
+const OUT = path.join(__dirname, "out", "import");
 const SHOTS = path.join(__dirname, "out", "studio");
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const PROJECT = "/Users/yangqian/Downloads/LOWER DOWN";
+const PROJECT = path.join(ROOT,"LOWER DOWN");
 const FACE = path.join(PROJECT, "starter.dat");
 const PROJ_JSON = path.join(PROJECT, "coroslink-project.json");
 const PREVIEW = path.join(PROJECT, "preview.png");
 const LOWER = path.join(ROOT, "LOWER DOWN-1e23bb3a.zip");
 /* 用户真正拿到的入口：CorosLink 工程包（一个 zip 里同时有工程 json 和内嵌表盘包）。 */
-const BUNDLE = "/Users/yangqian/Downloads/LOWER DOWN.zip";
+const BUNDLE = path.join(ROOT,"LOWER DOWN.zip");
 /* 工程 JSON 自己读一份：断言里的 layoutOffsets / metric 位置等期望值都来自工程文件本身，
    不依赖被测代码的中间状态。 */
 const DESIGN = JSON.parse(fs.readFileSync(PROJ_JSON, "utf8")).design;
@@ -725,7 +725,7 @@ try {
     console.log("\n      CorosLink 归档检查：");
     let clOut = "";
     try {
-      clOut = String(execFileSync(process.execPath, ["--import", "./cl-hooks.mjs", "coroslink-check.mjs", artefact, LOWER],
+      clOut = String(execFileSync(process.execPath, ["--experimental-transform-types", "--import", "./cl-hooks.mjs", "coroslink-check.mjs", artefact, LOWER],
         { cwd: __dirname, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 }));
     } catch (e) { clOut = String(e.stdout || "") + String(e.stderr || e.message); }
     const shown = clOut.split("\n").filter((l) => !/MODULE_TYPELESS|Reparsing|To eliminate|trace-warnings/.test(l));
@@ -882,6 +882,7 @@ try {
       return {
         inPkg: res ? String(res.config.get("english_date_month_font") || "").trim() : null,
         design: m ? m[1].trim() : null,
+        noSlash: !scene.element("dateSeparator") && pkg.resolutions.every(r=>r.config.get("time_center_polygon_icon1")===""),
         hasMonth: scene.elements.some((e) => e.kind === "dateMonth"),
         hiddenKeys: st.hiddenKeys || [],
         unexportable: (plan.unexportable || []).map((u) => u.elementId + "·" + u.feature + "：" + u.why),
@@ -896,8 +897,8 @@ try {
       && after.hiddenKeys.indexOf("english_date_month_rect") < 0
       && after.hiddenKeys.indexOf("english_date_day_font") < 0,
       "被清的 " + after.hiddenKeys.length + " 个键里有没有月份/日期相关：" + JSON.stringify(after.hiddenKeys.filter((k) => /month|day/.test(k))));
-    check("A：方案里明确说明共用键被跳过、谁被谁连累",
-      after.unexportable.some((u) => /english_date_month_font/.test(u) && /没有清|别的可见元素/.test(u)),
+    check("A：所有尺寸已清除分隔符贴图引用，重新打开时没有斜杠",
+      after.noSlash && after.hiddenKeys.includes("time_center_polygon_icon1") && !after.unexportable.some(u=>u.includes("dateSeparator")),
       after.unexportable.filter((u) => /隐藏/.test(u)).join(" | ").slice(0, 200));
   }
 
@@ -1184,8 +1185,8 @@ try {
       });
       return { frames: s.length, rects: rects.map((r) => r.v), statusH: Array.from(statusH), sawWarn };
     });
-    check("拖动中「时间串越界提示」真的出现（状态行因此变高）",
-      samp.sawWarn && samp.statusH.length > 1,
+    check("拖动中出现时间越界提示，底栏高度保持稳定",
+      samp.sawWarn && samp.statusH.length === 1,
       `采样 ${samp.frames} 帧，状态行高度出现过 ${JSON.stringify(samp.statusH)}，越界提示出现过=${samp.sawWarn}`);
     check("越界提示出现时画布一动不动：拖动前 / 拖动中 / 拖动后 #face 矩形完全一致",
       samp.rects.length === 1 && samp.frames > 6,

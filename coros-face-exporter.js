@@ -340,7 +340,7 @@
    * 判断只看元素身上有哪些键（posKeys / rectKeys / font / colorKeys）：
    *   move  : 有 pos/rect 键才能把位置写回 config
    *   size  : 只有 rect 键能写 W/H（只有 _pos 的贴图定位字形没有尺寸键）
-   *   color : 该元素自己的 *_font_color 键存在；日期分隔符由固件绘制，会连日期一起改色
+   *   color : 该元素自己的 *_font_color 键存在；日期分隔符会连日期一起改色
    *   font / scale / 字重 / 斜体：都需要字体文件夹（烘进字形贴图）
    */
   function exportSupport(el, scene) {
@@ -356,7 +356,7 @@
       : { ok: false, why: el.kind === "background"
             ? "背景由固件铺满，config.txt 里没有它的坐标键"
             : el.kind === "dateSeparator"
-              ? "日期分隔符由固件绘制，config.txt 里没有它的坐标键"
+              ? "日期分隔符没有独立坐标键"
               : "该元素位置由固件计算，config.txt 里没有坐标键" };
     support.size = hasRect
       ? { ok: true }
@@ -364,7 +364,7 @@
     support.font = (el.font && el.font.folder)
       ? { ok: true }
       : { ok: false, why: el.kind === "dateSeparator"
-            ? "分隔符由固件绘制，config.txt 里没有它自己的键"
+            ? "分隔符没有独立字体"
             : "该元素没有字体文件夹（不是文字/数字串）" };
     support.scale = support.font.ok
       ? { ok: true }
@@ -376,7 +376,7 @@
       : (el.kind === "background")
         ? { ok: false, why: "背景是贴图，没有文字颜色键" }
         : (el.kind === "dateSeparator")
-          ? { ok: false, why: "日期分隔符由固件绘制，只能借用月份/日期的颜色键（会连日期数字一起改色）" }
+          ? { ok: false, why: "日期分隔符只能借用月份/日期的颜色键（会连日期数字一起改色）" }
           : present.length ? { ok: true }
             : { ok: false, why: "config.txt 里没有该元素的 *_font_color 键" };
     return support;
@@ -496,6 +496,7 @@
           return;
         }
         var keys = (el.colorKeys || []).filter(Boolean);
+        if (el.id === "complication:0" && input.linkedSlot) keys = input.slotColorKeys;
         var wrote = 0;
         keys.forEach(function (key) { if (setKey(key, want)) { wrote++; per.colorKeys.push(key); } });
         if (wrote) per.color++;
@@ -508,6 +509,16 @@
       /* 3. visibility */
       (scene ? scene.elements : []).forEach(function (el) {
         if (input.visibility[el.id] !== false) return;
+        if (el.kind === "dateSeparator") {
+          if (el.overlayKey && setKey(el.overlayKey, "")) {
+            per.hiddenKeys.push(el.overlayKey);
+            per.hidden++;
+            per.hiddenEls.push(el.id);
+          } else {
+            unexportable.push({elementId:el.id,kind:el.kind,feature:"隐藏",why:"未找到独立的分隔符贴图。为保留月份，没有清除共用的 english_date_month_font，手表上仍可能显示斜杠。"});
+          }
+          return;
+        }
         // 别人（可见的）也在用的键一律不清：清了会让那个元素在手表上画不出来。
         // 日期分隔符就是典型：它自己没有键，借的是月份字体的键，清掉月份就没了。
         var others = {};
@@ -618,9 +629,10 @@
           return;
         }
         var n = el.font.images.length + (el.kind === "autoTime" ? 1 : 0);
+        var customSize = stExp.fontFamily && CW.customCellSize(el.font,scaled ? stExp.scale : 1,stExp.nativeCells);
         per.fonts.push({ elementId: el.id, folder: el.font.folder.folder,
                          cell: cellFile.width + "×" + cellFile.height,
-                         bakedCell: scaled && bakeScale
+                         bakedCell: customSize ? customSize.w+"×"+customSize.h : scaled && bakeScale
                            ? Math.round(cellFile.width * st.scale) + "×" + Math.round(cellFile.height * st.scale) : null,
                          scale: scaled ? Number(st.scale) : 1,
                          sprite: !st.fontFamily,
@@ -631,6 +643,7 @@
       /* 5. what geometry cannot be written back ------------------------- */
       var orig = (input.originalBounds || {})[dir] || {};
       (scene ? scene.elements : []).forEach(function (el) {
+        if(el.kind==="dateSeparator"&&input.visibility[el.id]===false)return;
         var ob = orig[el.id];
         var nb = el.bounds;
         if (!ob) return;
@@ -648,7 +661,7 @@
         if (!hasRect && !hasPos) {
           if (moved) {
             unexportable.push({ elementId: el.id, kind: el.kind, feature: "位置",
-              why: "config.txt 里没有该元素的坐标键（日期分隔符由固件绘制），位置改动只在预览里生效" });
+              why: "config.txt 里没有该元素的坐标键，位置改动只在预览里生效" });
           }
           if (resized) {
             unexportable.push({ elementId: el.id, kind: el.kind, feature: "大小",
@@ -697,6 +710,11 @@
       patched.push({ dir: dir, edits: edits, stats: per });
     });
 
+    if (treeDirs.some(function(dir){return input.scenes[dir]?.element("dateSeparator")?.overlayKey;})) {
+      notes.push(input.visibility.dateSeparator === false
+        ? "已移除日期分隔符贴图，保留月份和日期数字。"
+        : "日期分隔符是固定位置的贴图。如需去掉斜杠，请隐藏日期分隔符图层。");
+    }
     var seenU = {};
     unexportable = unexportable.filter(function (u) {
       var k = u.elementId + "|" + u.feature;
@@ -716,7 +734,8 @@
         + "这三件事都写进了 config.txt。");
     }
     if (input.paintBackground) {
-      notes.push("设计背景：按每棵树的尺寸渲染成 PNG，写回该树的 background.png（表盘自带的那张 PNG 会按同一个 cover 规则叠在背景之上，"
+      if(input.backgroundMode==="pattern")notes.push("极简图案按各尺寸独立绘制并替换原背景。");
+      else notes.push("设计背景：按每棵树的尺寸渲染成 PNG，写回该树的 background.png（表盘自带的那张 PNG 会按同一个 cover 规则叠在背景之上，"
         + "所以模板自己的底纹/形状不会丢）；background_icon / background_icon_pos 原本为空时会一并写上。"
         + "预览与导出用的是同一段绘制代码，两边一致。");
     }
@@ -824,10 +843,10 @@
     for (var i = 0; i < folder.files.length; i++) {
       var file = folder.files[i];
       if (!file.width || !file.height) continue;
-      var w = Math.round(file.width * s), h = Math.round(file.height * s);
+      var { w, h } = CW.customCellSize(element.font, s, style.nativeCells);
       out.push({
         path: file.path,
-        canvas: CW.renderTextCell(texts[i], w, h, style),
+        canvas: CW.renderTextCell(texts[i], w, h, style, element.font),
         w: w, h: h, text: texts[i], cellScale: s
       });
     }
@@ -895,12 +914,12 @@
         // （他抱怨的"渐变背景不见了"）。这里与预览同一条口径。
         var bcanvas = document.createElement("canvas");
         bcanvas.width = bScene.width; bcanvas.height = bScene.height;
-        var bctx = bcanvas.getContext("2d");
+        var bctx = bcanvas.getContext("2d", {willReadFrequently:true});
         input.paintBackground(bctx, bScene.width, bScene.height);
         // 表盘自带的 background.png 按同一个 cover 规则叠上去（预览里它是 background 元素，
         // 画在设计背景之上；这里合成进同一张 PNG，顺序与预览一致）。
         var drawsBgElement = (bScene.elements || []).some(function (e) { return e.kind === "background"; });
-        var origBg = drawsBgElement ? byName.get(bTarget) : null;
+        var origBg = drawsBgElement && input.backgroundMode!=="pattern" ? byName.get(bTarget) : null;
         if (origBg) {
           try {
             var bBmp = await bitmapFromBytes(origBg.bytes);
@@ -924,6 +943,25 @@
       var dir = treeDirs[t];
       var scene = input.scenes[dir];
       if (!scene) continue;
+      if (scene.lowerDown) {
+        // Also clear the pixels for readers that resolve the default centre
+        // artwork by filename. Keep the dimensions of the shipped assets.
+        if (input.visibility.dateSeparator === false && scene.element("dateSeparator")?.overlayKey) {
+          var overlay = byName.get(dir + "/icon/cen.png");
+          if (overlay) {
+            var blank = document.createElement("canvas");
+            Object.assign(blank, pngDimensions(overlay.bytes));
+            replacements.set(overlay.name, await pngBytesFromCanvas(blank));
+          }
+        }
+        var slotStyle = (input.exportableOverrides || input.styleOverrides || {})["complication:0"];
+        var sign = byName.get(dir + "/icon/negative.png");
+        if (sign && slotStyle?.fontFamily && (scene.config.get("control_negative_sign_icon") || "").replace(/\\/g, "/") === "icon/negative.png") {
+          var signSize = pngDimensions(sign.bytes);
+          var dash = CW.controlDash(signSize.width, signSize.height, slotStyle.color);
+          replacements.set(sign.name, await pngBytesFromCanvas(dash));
+        }
+      }
       for (var e = 0; e < scene.elements.length; e++) {
         var el = scene.elements[e];
         // 烘焙只认「可导出子集」（projectExportableOverrides 剔掉的缩放一律不烘）；
@@ -989,6 +1027,34 @@
             }
           }
         }
+      }
+    }
+
+    // Link uses a complete dial for the root catalogue image and background
+    // artwork alone for layout thumbnails. Keep each template's PNG dimensions.
+    if (!input.hasCompiledBin && input.previewDir && input.beforeCanvases) {
+      var full = input.beforeCanvases[input.previewDir];
+      var artwork = new Map();
+      for (const entry of index.entries) {
+        const match = /^(?:(watchface_\d+x\d+)\/(?:watchface_customize|thmb)|watchface_customize)\.png$/i.exec(entry.name);
+        if (!match) continue;
+        const {width, height} = pngDimensions(entry.bytes);
+        if (!width || !height || width > 4096 || height > 4096) continue;
+        const key = [match[1] ? "bg" : "preview", width, height].join("/");
+        if (!artwork.has(key)) {
+          const cv=document.createElement("canvas");
+          cv.width=width;cv.height=height;
+          const context=cv.getContext("2d");
+          if (match[1]) {
+            if (!input.paintBackground || !input.paintBackground(context,width,height)) continue;
+          } else {
+            if (!full) continue;
+            context.imageSmoothingQuality="high";
+            context.drawImage(full,0,0,width,height);
+          }
+          artwork.set(key,await pngBytesFromCanvas(cv));
+        }
+        replacements.set(entry.name,artwork.get(key));
       }
     }
 
@@ -1183,7 +1249,7 @@
       var dir = dirs[i];
       var beforeCanvas = input.beforeCanvases && input.beforeCanvases[dir];
       if (!beforeCanvas) continue;
-      var scene = await CW.buildScene(pkg, dir, {});
+      var scene = await CW.buildScene(pkg, dir, {complication: input.complication});
       var canvas = document.createElement("canvas");
       canvas.width = beforeCanvas.width;
       canvas.height = beforeCanvas.height;
@@ -1356,11 +1422,11 @@
     var bad = out.trees.filter(function (t) { return !t.pass; });
     if (!bad.length) {
       var minIou = Math.min.apply(null, out.trees.map(function (t) { return t.iou; }));
-      var minM = Math.min.apply(null, out.trees.map(function (t) { return t.match8; }));
-      out.summary = "✔ 校验通过：全部 " + out.trees.length + " 棵树都满足 掩码 IoU ≥ "
+      var minM = Math.min.apply(null, out.trees.filter(t=>t.needMatch).map(t=>t.matchTol));
+      out.summary = "✔ 校验通过：全部 " + out.trees.length + " 种尺寸都满足 掩码 IoU ≥ "
         + VERIFY_GATE.iou + "（最低 " + minIou.toFixed(4) + "）"
         + (out.trees.some(function (t) { return t.needMatch; })
-            ? " 且 逐像素一致率 ±8/255 ≥ " + VERIFY_GATE.match8 + "（最低 " + pct(minM) + "）" : "");
+            ? " 且 1px 容差内一致率 ±8/255 ≥ " + VERIFY_GATE.match8 + "（最低 " + pct(minM) + "）" : "");
     } else {
       var byKey = {};
       bad.forEach(function (t) {

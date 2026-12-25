@@ -1,0 +1,5 @@
+{
+  "time": {"hour": 19, "minute": 58, "weekdayIndex": 4, "month": 12, "day": 25},
+  "values": {"battery": "84", "heartRate": "96", "calories": "534"},
+  "preview": "heartRate"
+}
