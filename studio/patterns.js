@@ -8,6 +8,15 @@ window.DialPatterns = (() => {
       key,color,radius:Math.round(width*r),stroke:Math.max(1,Math.round(width*.044))
     }));
   }
+  const special=window.DialSeries?.patterns||{};
+  function drawMark(ctx,cx,cy,width,color){
+    ctx.save();
+    ctx.translate(cx-width/2,cy-width*.18);
+    ctx.scale(width/100,width/100);
+    ctx.fillStyle=color;
+    ctx.fill(new Path2D("M11 0C5 14 11 23 25 19L100 0 23 33C8 40 -1 34 0.5 22Q2 12 11 0Z"));
+    ctx.restore();
+  }
   const names = {
     eclipse:"日蚀", ridge:"叠山", wave:"潮汐", orbit:"轨道", facets:"斜切", contour:"等高线",
     meteor:"流星", dunes:"沙丘", dots:"点阵", aurora:"极光", globe:"经纬", fan:"折扇",
@@ -16,7 +25,7 @@ window.DialPatterns = (() => {
   const valid = c => /^#[0-9a-f]{6}$/i.test(c);
   function options(bg) {
     return {
-      pattern: bg.pattern==="activity"||Object.hasOwn(names,bg.pattern) ? bg.pattern : "eclipse",
+      pattern: bg.pattern==="activity"||Object.hasOwn(names,bg.pattern)||Object.hasOwn(special,bg.pattern) ? bg.pattern : "eclipse",
       tones: bg.tones===2 ? 2 : 1,
       ink: valid(bg.ink) ? bg.ink : "#E33128",
       accent: valid(bg.accent) ? bg.accent : "#FF932D"
@@ -36,6 +45,11 @@ window.DialPatterns = (() => {
       return true;
     }
     ctx.scale(w/1000,h/1000);
+    if(Object.hasOwn(special,pattern)){
+      special[pattern](ctx,{pattern,tones,ink,accent:end});
+      ctx.restore();
+      return true;
+    }
     const gradient = (g, stops) => {
       stops.forEach(([p,c])=>g.addColorStop(p,c));
       return g;
@@ -239,10 +253,12 @@ window.DialPatterns = (() => {
     ctx.restore();
     return true;
   }
-  function thumbnail(bg, size=160){
+  function thumbnail(bg, size=160, cut=0){
     const cv=document.createElement("canvas");
     cv.width=cv.height=size;
-    paint(cv.getContext("2d"),size,size,bg);
+    const ctx=cv.getContext("2d",{willReadFrequently:true});
+    paint(ctx,size,size,bg);
+    if(cut)PaceBlack.flatten(ctx,cut);
     return cv.toDataURL();
   }
   // Native-size art is shared by preview and export. Canvas backends otherwise
@@ -260,5 +276,5 @@ window.DialPatterns = (() => {
     ctx.drawImage(cache.get(key),0,0,w,h);
     return true;
   }
-  return {names,options,draw,thumbnail,activityRings};
+  return {names,options,draw,thumbnail,drawMark,special,activityRings};
 })();

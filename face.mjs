@@ -54,7 +54,20 @@ try{
     check(s.scene,"No watchface");
     const fields=(o,allowed)=>Object.keys(o).forEach(k=>check(allowed.includes(k),"Unknown setting "+k));
     const color=v=>check(/^#[0-9a-f]{6}$/i.test(v),"Invalid color "+v);
-    fields(config,["width","slot","preview","background","time","values","layers","timeRow"]);
+    fields(config,["width","slot","preview","background","time","values","layers","timeRow","blackMode","blackThreshold","symbolTheme"]);
+    if(config.symbolTheme!=null){
+      check(typeof config.symbolTheme==="string"&&Object.hasOwn(DialSymbols.names,config.symbolTheme),"Invalid symbolTheme");
+      check(config.symbolTheme==="off"||a.dials.find(d=>d.id===s.dialId)?.symbols,"Use a built-in dial to change the icons");
+      await a.setSymbolTheme(config.symbolTheme);
+    }
+    if(config.blackMode!=null){
+      check(typeof config.blackMode==="boolean","blackMode must be a boolean");
+      s.blackMode=config.blackMode;
+    }
+    if(config.blackThreshold!=null){
+      check(Number.isInteger(config.blackThreshold)&&config.blackThreshold>=5&&config.blackThreshold<=60,"Specify blackThreshold from 5 to 60");
+      s.blackThreshold=config.blackThreshold;
+    }
     if(config.width){
       const r=s.pkg.resolutions.find(r=>r.width===config.width);
       check(r,"Unknown resolution");await a.switchTree(r.dir);
@@ -67,7 +80,7 @@ try{
       check(["none","color","gradient","pattern"].includes(b.mode),"Unsupported background");
       if(b.mode==="color")color(b.color);
       if(b.mode==="pattern"){
-        check(b.pattern==="activity"||Object.hasOwn(DialPatterns.names,b.pattern),"Invalid pattern");
+        check(b.pattern==="activity"||Object.hasOwn(DialPatterns.names,b.pattern)||Object.hasOwn(DialPatterns.special,b.pattern),"Invalid pattern");
         check([1,2].includes(b.tones),"Use 1 or 2 tones");
         color(b.ink);if(b.tones===2||b.accent!=null)color(b.accent);
       }
@@ -131,10 +144,12 @@ try{
     }
     if(s.syncAll&&s.edits.some(e=>e.sync&&s.pkg.resolutions.some(r=>r.dir!==e.tree&&!e.appliedTo.includes(r.dir))))await a.applyEditsToOtherTrees();
     a.render();
-    const report={name:s.info.m_name,width:s.scene.width,sizes:s.pkg.resolutions.map(r=>r.width),slot:a.availableSlots(),preview:a.activeSlot(),messages,
+    const report={name:s.info.m_name,width:s.scene.width,...PaceBlack.settings(s),sizes:s.pkg.resolutions.map(r=>r.width),slot:a.availableSlots(),preview:a.activeSlot(),messages,
       layers:s.scene.elements.map(el=>({id:el.id,name:a.labelCN(el),visible:s.visibility[el.id]??el.defaultVisible!==false,rect:a.paintedRect(el.id),style:s.styleOverrides[el.id]}))};
     const {image:ignored,...bg}=s.bg;
     report.background=bg;report.preset=s.dialId||null;report.presets=a.dials.map(({id,name})=>({id,name}));
+    report.symbolTheme=a.dials.find(d=>d.id===s.dialId)?.symbols?s.symbolTheme:"off";
+    report.symbolStyle=DialSymbols.choice(a.dials.find(d=>d.id===s.dialId),report.symbolTheme);
     if(!args.out)return {report};
     function preview(sc,values=s.values){
       const cv=a.renderTreeToCanvas(sc,{backdrop:true,time:s.time,values,styleOverrides:s.styleOverrides,visibility:s.visibility});
@@ -143,6 +158,8 @@ try{
       return cv.toDataURL().split(",")[1];
     }
     const previews={"preview":preview(s.scene)};
+    if(report.symbolStyle!=="off"&&s.visibility["metric:battery"]!==false)
+      previews["preview-charging"]=preview(s.scene,{...s.values,batteryCharging:true});
     if(s.linkedSlot)for(const id of a.availableSlots()){
       const sc=await CW.buildScene(s.pkg,s.tree,{configText:s.configByTree[s.tree],complication:id});
       for(const el of sc.elements)if(s.geometry[s.tree]?.[el.id]&&el.kind==="timeDigit")el.bounds={...s.geometry[s.tree][el.id]};

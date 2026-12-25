@@ -92,7 +92,8 @@
     const names=form.elements;
     names.faceName.value=(name||"我的表盘").slice(0,64);
     for(const {id,label,size} of job.models)names.model.add(new Option(label+" · "+size,id));
-    if(job.models.length===1)names.model.selectedIndex=1;
+    if(job.models.some(m=>m.id==="W331"))names.model.value="W331";  // PACE 3
+    else if(job.models.length===1)names.model.selectedIndex=1;
     let retryLink=false,conflict=false;
     form.oninput=()=>{
       if(!retryLink){conflict=false;submit.textContent="登录并上传";status("");}

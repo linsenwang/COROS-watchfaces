@@ -825,6 +825,7 @@
     "M122 878H468Q678 878 678 661V308Q678 122 490 122H304Q122 122 122 311T304 500H678"
   ];
   const dialFonts = {
+    ...global.DialSeries?.fonts,
     "工坊胶囊":{paths:capsuleDigits,x:.84,y:.64},
     "工坊拼片":{paths:posterDigits,x:.93,y:.63,filled:true,mosaic:true},
     "工坊墨韵":{paths:didoneDigits,x:.91,y:.62,filled:true,fine:true},
@@ -837,6 +838,7 @@
     "工坊轮廓":{paths:blockDigits,x:.89,y:.62,hollow:true}
   };
   function paintDialDigit(ctx, face, digit, w, h, style) {
+    if(face.paint)return face.paint(ctx,digit,w,h,style,face.small);
     const weight=normalizeFontWeight(style.fontWeight);
     const stroke=72+(weight-300)*(face.paths===softDigits ? .30 : .34);
     const shape=new Path2D(face.paths[digit]);
@@ -847,6 +849,13 @@
       ctx.transform((face.x-slant)*w/800,0,-slant*w/1000,face.y*h/1000,0,0);
       ctx.translate(-400,-500);
       ctx.fillStyle=ctx.strokeStyle=style.color||"#ffffff";
+      if(face.outline&&!face.small){
+        ctx.lineWidth=face.outline+(weight-700)*.05;
+        ctx.lineJoin="round";
+        ctx.stroke(shape);
+        ctx.restore();
+        return;
+      }
       ctx.fill(shape,"evenodd");
       // Keep hairlines intact on a 240 px screen, including at lighter weights.
       const adjustment=face.fine ? (weight-700)*.035+(face.small?46:14) : (weight-700)*.24;
@@ -907,7 +916,7 @@
     }
     if(face.filled){
       const serif=face.fine;
-      ctx.font=(style.fontStyle==="italic"?"italic ":"")+"bold 128px "+(serif?"Georgia,serif":"Arial,sans-serif");
+      ctx.font=(style.fontStyle==="italic"||face.italicWeek?"italic ":"")+"bold 128px "+(serif?"Georgia,serif":"Arial,sans-serif");
       ctx.fillStyle=style.color||"#ffffff";
       const m=ctx.measureText(text);
       const width=m.actualBoundingBoxLeft+m.actualBoundingBoxRight;
@@ -1625,9 +1634,12 @@
 
     var autoTimeLayout = opts.autoTimeLayout || "fit";
     var controlIconLayout = opts.controlIconLayout || "abut";
-    var lowerDown = pkg.info.o_template_id === "260515" &&
-      !["time_hour_icon","time_minute_icon","time_second_icon"].some(function(k){return config.get(k);});
     var centerIcon = (config.get("time_center_polygon_icon1") || "").replace(/\\/g, "/");
+    // A LOWER DOWN variant may use native rotating hands. Its first overlay
+    // remains the date slash, while the second overlay holds the hand pivot.
+    var lowerDown = pkg.info.o_template_id === "260515" &&
+      (!centerIcon || centerIcon === "icon/cen.png" ||
+        !["time_hour_icon","time_minute_icon","time_second_icon"].some(function(k){return config.get(k);}));
     var drawDateSlash = opts.dateSlash !== false && (!lowerDown || !!centerIcon);
 
     // Load every sprite + icon image for this tree once.  Elements afterwards
@@ -2588,7 +2600,10 @@
             // LOWER 800 (icon right edge == run left edge == 364), LARGE 280
             // (126 == 126) and LOWER's 280-tree preview (128 == 128).  The
             // configured x is consistently off by ~2% of the face width.
-            if (controlIconLayout === "abut" && runLeftEdge != null) {
+            // Full-canvas LOWER DOWN controls put their own symbols in
+            // columns, above the text or next to the opposite edge.
+            const absoluteLayout=lowerDown&&origin.x===0&&origin.y===0;
+            if (!absoluteLayout && controlIconLayout === "abut" && runLeftEdge != null) {
               ix = runLeftEdge - iconSize.width;
             } else {
               ix = origin.x + configPos.x;
@@ -2756,6 +2771,7 @@
           ]
         : [];
       analogPlan.forEach(function (spec) {
+        if (overlay && spec.key === "time_center_polygon_icon1") return;
         var sprite = spriteFor(spec.key);
         if (!sprite) return;
         var size = sourceSize(sprite.image);
@@ -2775,7 +2791,8 @@
           rectKeys: [],
           fontKey: null,
           visibleKey: spec.key,
-          colorKeys: [spec.key],
+          // The config entry holds a sprite path, never a font colour.
+          colorKeys: [],
           movable: true,
           resizable: false,
           valueSource: { kind: "analog", configKey: spec.key, rotation: spec.rotation },
@@ -3083,15 +3100,10 @@
     })[0] || null;
   };
 
-  /** The physical watch tree: prefer the <=280px device config. */
+  /** Prefer the PACE 3 tree, then fall back to another available device. */
   Package.prototype.deviceResolution = function () {
-    var widths = {};
-    this.resolutions.forEach(function (r) {
-      widths[r.width] = true;
-    });
-    if (widths[240] && widths[260] && widths[800]) {
-      return this.tree("watchface_260x260");
-    }
+    var pace3 = this.resolutions.find(function(r){ return r.width===240 && r.height===240; });
+    if (pace3) return pace3;
     var devices = this.resolutions.filter(function (r) {
       return r.width < 800 && r.height < 800;
     });
@@ -3297,6 +3309,20 @@
     if (!el) throw new Error("Unknown element: " + elementId);
     var merged = Object.assign({}, el.bounds, bounds);
     el.bounds = merged;
+    if (el.kind === "analog") {
+      // All hands and their pivot share time_center_pos in the firmware.
+      // Moving any one of them therefore moves the whole mechanism.
+      var cx = merged.x + el.posOrigin.x;
+      var cy = merged.y + el.posOrigin.y;
+      scene.elements.forEach(function (other) {
+        if (other.kind !== "analog") return;
+        other.center = { x: cx, y: cy };
+        other.bounds = Object.assign({}, other.bounds, {
+          x: cx - other.posOrigin.x,
+          y: cy - other.posOrigin.y
+        });
+      });
+    }
     scene.configText = scene.patchConfig(elementId, merged);
     scene.config = parseWatchfaceConfigText(scene.configText);
     return scene.configText;
@@ -3317,7 +3343,8 @@
     crc32: crc32,
     renderTextCell: renderTextCell,
     supportsBatteryRing, batteryRingBox, batteryRingFrame, batteryPreviewStateIndex,
-    dialFontNames: Object.keys(dialFonts),
+    dialFontNames: Object.keys(dialFonts).filter(name=>!dialFonts[name].internal),
+    isDialFont: name=>Object.hasOwn(dialFonts,name),
     tabularSarasa: tabularSarasa,
     customCellSize: customCellSize,
     /** 精灵字形按 scale 放大（导出器烘焙同一张图，预览/手表才不会差几个像素）。 */

@@ -102,12 +102,15 @@ try{
       await pg.waitForSelector("#corosUpload form",{timeout:60000});
       console.log("Local ZIP preparation and verification:",Math.round(performance.now()-began),"ms",await pg.$eval("#upMeta",el=>el.textContent));
       assert.equal(calls.length,0);
+      assert.equal(await pg.$eval("#corosUpload select[name=model]",el=>el.value),"W331");
+      await pg.select("#corosUpload select[name=model]","B18");
+      assert.equal(await pg.$eval("#corosUpload select[name=model]",el=>el.value),"B18");
       await pg.click("#corosUpload .tool");
       await pg.waitForSelector("#corosUpload",{hidden:true});
       await pg.evaluate(b64=>CorosUpload.show({name:"测试表盘",bytes:Uint8Array.from(atob(b64),c=>c.charCodeAt(0))}),bytes.toString("base64"));
       await pg.waitForSelector("#corosUpload form");
       assert.equal(calls.length,0);
-      await pg.select("#corosUpload select[name=model]","W331");
+      assert.equal(await pg.$eval("#corosUpload select[name=model]",el=>el.value),"W331");
       await pg.type("#corosUpload input[name=account]","sample@example.org");
       await pg.type("#corosUpload input[name=password]","TEST12345");
       const submit="#corosUpload .primary";

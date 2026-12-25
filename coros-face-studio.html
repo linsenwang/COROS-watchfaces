@@ -169,12 +169,30 @@ table.exT th{color:var(--fg3);font-weight:500}
       <div id="dialTools">
         <div class="sect" id="dialColors">
           <h3>表盘配色<button class="tool" id="resetColors">恢复原配色</button></h3>
+          <div id="blackSettings" title="红、绿、蓝三个通道都不超过阈值时，预览和导出显示为纯黑。关闭可恢复原色。">
+            <label for="blackMode">黑色模式</label><button class="switch" id="blackMode" aria-label="黑色模式"></button>
+            <label for="blackThreshold">阈值</label>
+            <input id="blackThreshold" type="range" min="5" max="60" step="1" aria-label="纯黑阈值">
+            <output for="blackThreshold" id="blackValue"></output>
+          </div>
           <div id="colorSets"></div>
           <div id="colorFields"></div>
+          <div id="symbolControls">
+            <label for="symbolTheme">图标</label><select id="symbolTheme" aria-label="图标样式"></select>
+            <button class="tool" id="chargePreview" aria-pressed="false" title="仅模拟充电状态，手表使用真实电量">预览充电</button>
+          </div>
         </div>
         <details class="sect" open id="inspiration">
           <summary>灵感系列</summary>
-          <div id="inspiredCards"></div>
+          <button id="browseDials" class="tool">查看全部</button>
+          <div class="toneModes" id="inspirationTabs" role="group" aria-label="灵感系列">
+            <button data-set="nike">Nike</button><button data-set="pixel">Pixel</button>
+            <button data-set="nothing">Nothing</button><button data-set="inspired">双行</button>
+          </div>
+          <div class="cardSet" id="nikeCards"></div>
+          <div class="cardSet" id="pixelCards" hidden></div>
+          <div class="cardSet" id="nothingCards" hidden></div>
+          <div class="cardSet" id="inspiredCards" hidden></div>
         </details>
       </div>
       <div id="propsWrap"></div>
@@ -277,7 +295,10 @@ table.exT th{color:var(--fg3);font-weight:500}
   <div class="panelHead">
     <div class="toneModes" id="dialGroups" role="group" aria-label="表盘系列">
       <button data-group="classic">经典款</button>
-      <button data-group="inspired">灵感系列</button>
+      <button data-group="nike">Nike</button>
+      <button data-group="pixel">Pixel</button>
+      <button data-group="nothing">Nothing</button>
+      <button data-group="inspired">双行灵感</button>
     </div>
     <div class="spacer"></div><button class="tool" id="closeGallery" title="关闭" data-icon="close"></button>
   </div>
@@ -286,10 +307,23 @@ table.exT th{color:var(--fg3);font-weight:500}
 </dialog>
 <div id="toast"></div>
 
+<script src="studio/nike-numerals.js"></script>
+<script src="studio/nike-hands.js"></script>
+<script src="studio/nike-hybrid.js"></script>
+<script src="studio/pixel.js"></script>
+<script src="studio/pixel-bold.js"></script>
+<script src="studio/pixel-hands.js"></script>
+<script src="studio/nothing.js"></script>
+<script src="studio/nothing-blocks.js"></script>
+<script src="studio/nothing-hands.js"></script>
+<script src="studio/series.js"></script>
+<script src="studio/legacy-layout.js"></script>
+<script src="studio/symbols.js"></script>
 <script src="coros-watchface-renderer.js"></script>
 <script src="coros-face-exporter.js"></script>
 <script src="upload/client.js"></script>
 <script src="studio/patterns.js"></script>
+<script src="studio/screen.js"></script>
 <script src="studio/minimal.js"></script>
 <script src="studio/demo.js"></script>
 <script src="studio/controls.js">
@@ -402,6 +436,7 @@ var MIN_SIZE = 3;         // 最小尺寸（表盘像素）
 
 /* ---------------------------------------------------------------- 状态 --- */
 var S = {
+  ...PaceBlack.defaults,symbolTheme:"auto",
   snapping:true, grid:false, preview:false, pan:false, sample:false,
   pkg:null, zipName:"", info:{}, tree:null, scene:null,
   configByTree:{},           // dir -> configText（编辑后）
@@ -558,6 +593,7 @@ function caps(el){
 /* ------------------------------------------------------------ 撤销 / 重做 --- */
 function snapshot(){
   return JSON.stringify({
+    ...PaceBlack.settings(S),symbolTheme:S.symbolTheme,
     dialId:S.dialId,initialStyles:S.initialStyles,tree:S.tree, live:S.live, time:S.time, values:S.values, backdrop:S.backdrop,
     styleOverrides:S.styleOverrides, visibility:S.visibility, locks:S.locks,
     configByTree:S.configByTree, geometry:S.geometry, added:S.added, addItems:S.addItems,
@@ -581,6 +617,8 @@ function updateUndoButtons(){
 }
 async function restore(snap){
   var m = JSON.parse(snap);
+  Object.assign(S,PaceBlack.settings(m));S.symbolTheme=m.symbolTheme||"auto";
+  if(S.sample&&window.NikeHands)await NikeHands.select(S,dials.find(d=>d.id===m.dialId),demoPkg);
   S.dialId=m.dialId;S.initialStyles=m.initialStyles;
   S.tree = m.tree; S.live = m.live; S.time = m.time; S.values = m.values;
   S.backdrop = m.backdrop; S.styleOverrides = m.styleOverrides;
@@ -756,7 +794,7 @@ async function ensureScene(dir, force){
   if (geo){
     scene.elements.forEach(function(el){
       var g = geo[el.id];
-      if (!g) return;
+      if (!g || el.kind==="analog") return; // All hands share time_center_pos in the config.
       CW.setElementBounds(scene, el.id, g);
       syncInternals(el);
     });
@@ -795,13 +833,16 @@ async function switchTree(dir){
 /** 构建一次绘制所需的 state（渲染器读 state.time/values/styleOverrides/...）。 */
 function makePaintState(scene, opts){
   opts = opts || {};
-  var overrides = opts.styleOverrides || {};
+  const blackLevel=opts.blackLevel??PaceBlack.level(S);
+  var overrides = PaceBlack.styles(scene,opts.styleOverrides||{},blackLevel);
   var visibility = opts.visibility || {};
   var pixelScale = opts.pixelScale || 1;
   return {
     time: opts.time || S.time,
     values: opts.values || S.values,
     styleOverrides: overrides,
+    symbols:opts.symbols?dialSymbols(scene,overrides,visibility,opts.preset):null,
+    blackLevel,
     visibility: visibility,
     showHidden: !!opts.showHidden,
     hiddenAlpha: opts.hiddenAlpha == null ? 0.25 : opts.hiddenAlpha,
@@ -830,6 +871,11 @@ function paintSceneInto(ctx, scene, state){
     var vis = state.visibleOf(el);
     if (!vis && !state.showHidden) continue;
     var st = state.styleOf(el);
+    if(state.symbols&&vis){
+      if(el.id==="metric:battery")DialSymbols.draw(ctx,state.symbols.battery,"battery",state.values);
+      if(el.id==="complication:0")DialSymbols.draw(ctx,el.valueSource.id==="battery"?state.symbols.slotBattery:state.symbols.slot,el.valueSource.id,state.values);
+      if(el.id==="weekday")DialSymbols.draw(ctx,state.symbols.calendar,"calendar",state.values);
+    }
     ctx.save();
     if (!vis) ctx.globalAlpha *= state.hiddenAlpha;
     // 预览只应用能落进 config 的效果（颜色/字体/字号…）；旋转与不透明度没有键，
@@ -842,7 +888,9 @@ function paintSceneInto(ctx, scene, state){
       const box=CW.batteryRingBox(scene.width,el.bounds,st.scale);
       ctx.drawImage(CW.batteryRingFrame(box.size,CW.batteryPreviewStateIndex(12,state.values),st.batteryRing),box.x,box.y);
     }
-    if (st.color && !st.fontFamily && el.kind !== "progressArc" && el.kind !== "background") {
+    if(el.kind==="background"&&state.blackLevel&&el.image){
+      el.draw.call({...el,image:PaceBlack.original(el.image,state.blackLevel)},ctx,state);
+    }else if (st.color && !st.fontFamily && el.kind !== "progressArc" && el.kind !== "background") {
       drawTinted(ctx, el, state, st.color);
     } else {
       try { el.draw(ctx, state); } catch(e){ /* 单个元素失败不影响整帧 */ }
@@ -873,7 +921,7 @@ function drawFace(){
   paintBackdrop(ctx, w, h);
   var state = makePaintState(scene, {
     time:S.time, values:S.values, styleOverrides:S.styleOverrides,
-    visibility:visibleMap(), showHidden:S.showHidden&&!S.preview, pixelScale:s
+    visibility:visibleMap(), symbols:true, showHidden:S.showHidden&&!S.preview, pixelScale:s
   });
   state.replaceBackground=S.bg.mode==="pattern";
   state.screenDensity = s;
@@ -1000,6 +1048,7 @@ function renderTreeToCanvas(scene, opts){
   paintSceneInto(ctx, scene, makePaintState(scene, {
     time: opts.time, values: opts.values,
     replaceBackground: opts.backdrop && S.bg.mode==="pattern",
+    symbols:opts.symbols??!!opts.backdrop,
     styleOverrides: opts.styleOverrides || {},
     visibility: opts.visibility || {},
     showHidden: !!opts.showHidden,
@@ -1060,6 +1109,9 @@ function loadArtwork(){
  */
 function paintDesignBg(ctx, w, h, bg=S.bg || {}){
   if (bg.mode === "none" || !bg.mode) return false;
+  return PaceBlack.draw(ctx,w,h,bg,bg.mode==="image"?S.bgImage:null,PaceBlack.level(S),paintDesignColors);
+}
+function paintDesignColors(ctx,w,h,bg){
   if (bg.mode === "pattern") return DialPatterns.draw(ctx,w,h,bg);
   if (bg.mode === "color"){
     ctx.fillStyle = bg.color || "#000000";
@@ -1781,6 +1833,7 @@ function fontField(st){
   row1.appendChild(ce("label","fixed","字体"));
   var sel = document.createElement("select");
   const families=["",...(selectedEls().every(e=>e.kind==="timeDigit")?[CW.tabularSarasa]:[]),...CW.dialFontNames,...FONT_CANDIDATES.slice(1)];
+  if(st.fontFamily&&CW.isDialFont(st.fontFamily)&&!families.includes(st.fontFamily))families.unshift(st.fontFamily);
   families.forEach(function(f){
     var o = document.createElement("option");
     o.value = f;
@@ -1842,7 +1895,7 @@ function fontField(st){
 var _fontCache = Object.create(null);
 function fontAvailable(name){
   if(name===CW.tabularSarasa)name="Sarasa Mono SC";
-  if(CW.dialFontNames.includes(name))return true;
+  if(CW.isDialFont(name))return true;
   if (!name) return true;
   if (_fontCache[name] != null) return _fontCache[name];
   var ok = false;
@@ -1862,8 +1915,12 @@ function sizeSeparator(el){
 /* ============================================================== 变更操作 === */
 function beginGesture(){ pushUndo(); }
 /** 平移选中的元素：(dx,dy) 按"画出来的矩形"走（X/Y 输入框、方向键）。 */
+function onePerPivot(els){
+  const hand=els.find(el=>el.kind==="analog");
+  return hand?els.filter(el=>el.kind!=="analog"||el===hand):els;
+}
 function moveBy(dx, dy, silent){
-  const els=selectedEls().filter(el=>caps(el).move.ok);
+  const els=onePerPivot(selectedEls().filter(el=>caps(el).move.ok));
   if(!els.length)return;
   const start=new Map(els.map(el=>[el.id,{...el.bounds}]));
   const shift=CW.boundsDeltaForPaintedMove(S.scene,els,{x:dx,y:dy},S.styleOverrides,start);
@@ -1897,7 +1954,7 @@ function applyBounds(el, next, silent){
   var after = {x:el.bounds.x, y:el.bounds.y, w:el.bounds.w, h:el.bounds.h};
   if (before.x===after.x && before.y===after.y && before.w===after.w && before.h===after.h) return;
   if (!S.geometry[S.tree]) S.geometry[S.tree] = {};
-  S.geometry[S.tree][el.id] = after;
+  if(el.kind!=="analog")S.geometry[S.tree][el.id] = after;
   if (!S.recordSuppress) recordGeometry(el, before, after);
 }
 function sharedUsers(els){
@@ -2528,7 +2585,7 @@ async function applyEditsToOtherTrees(){
       var target = replayEdit(e, S.scene.width, S.scene.height);
       if(e.mode!=="rect"){target.w=el.bounds.w;target.h=el.bounds.h;}
       const customDigit=el.kind==="timeDigit" && S.styleOverrides[el.id]?.fontFamily;
-      if(customDigit){
+      if(customDigit||el.kind==="analog"){
         const [w,h]=e.treeSize;
         target.x=(e.after.x+e.after.w/2)*r.width/w-target.w/2;
         target.y=(e.after.y+e.after.h/2)*r.height/h-target.h/2;
@@ -2714,7 +2771,7 @@ function startDrag(e, mode, handle, ids){
   S.drag = {
     mode:mode, handle:handle, ids:ids, start:start, startPaint:startPaint,
     startFace:p, moved:false, bypass:false,
-    before: els.map(function(el){ return {id:el.id, b:{x:el.bounds.x,y:el.bounds.y,w:el.bounds.w,h:el.bounds.h}}; }),
+    before: onePerPivot(els).map(function(el){ return {id:el.id, b:{x:el.bounds.x,y:el.bounds.y,w:el.bounds.w,h:el.bounds.h}}; }),
     targets: snapTargets(ids)
   };
 
@@ -3016,8 +3073,9 @@ function paintTop(){
   var dev = pkg.deviceResolution();
   pkg.resolutions.forEach(function(r){
     var c = ce("button","chip"+(r.dir===S.tree?" active":""), r.width);
-    if (dev && dev.dir === r.dir) c.appendChild(ce("span","dev","•设备"));
-    c.title = r.dir + (dev && dev.dir===r.dir ? "（本机设备分辨率）" : "");
+    const device=dev?.dir===r.dir?(r.width===240?"PACE 3":"设备"):"";
+    if(device)c.appendChild(ce("span","dev","· "+device));
+    c.title = r.dir + (device?"（"+device+"）":"");
     c.onclick = function(){ switchTree(r.dir); };
     chips.appendChild(c);
   });
@@ -3027,6 +3085,7 @@ function paintTop(){
 /* ======================================================== 工程 保存 / 载入 === */
 function projectJSON(){
   return {
+    ...PaceBlack.settings(S),symbolTheme:S.symbolTheme,
     format:"coros-face-studio-project", version:1, dialId:S.dialId,
     face:{ name:S.info.m_name || S.zipName, zip:S.zipName, templateId:S.info.o_template_id || null,
            hasCompiledBin:!!(S.pkg && S.pkg.hasCompiledBin) },
@@ -3131,6 +3190,8 @@ async function loadProject(file){
     if(d.sourceZip) await openFaceBytes(b64ToU8(d.sourceZip), d.face.zip);
     if(!S.pkg || (d.face?.templateId && String(d.face.templateId)!==String(S.info.o_template_id)))throw Error("请同时打开匹配的 ZIP / DAT 表盘和工程");
     S.sample=false;S.dialId=d.dialId;S.initialStyles=null;
+    Object.assign(S,PaceBlack.settings(d));
+    S.symbolTheme=Object.hasOwn(DialSymbols.names,d.symbolTheme)?d.symbolTheme:"off";
     S.configByTree = {...S.originalConfigs,...d.trees};
     S.geometry = d.geometry || {};
     S.added = d.added || {};
@@ -4247,6 +4308,7 @@ function projectExportableOverrides(overrides, keepScale, scene){
 function exportPainter(ctx, scene, styleOverrides, visibility, pixelScale){
   var c = S.exportCtx;
   paintSceneInto(ctx, scene, makePaintState(scene, {
+    blackLevel:0, // Read the actual colours from the exported archive without reapplying the filter.
     time: (c && c.input && c.input.time) || S.time,
     values: (c && c.input && c.input.values) || S.values,
     styleOverrides: styleOverrides || {},
@@ -4306,7 +4368,9 @@ async function openExportDialog(){
     var beforeCanvases = {};
     // 预览基准 = 「导出真正能做到的效果」：贴图/几何/字体/颜色都画上，只排除做不到的
     // （旋转/不透明度/字距，以及共用字体文件夹下烘焙不了的缩放）。
-    var projection = projectExportableOverrides(S.styleOverrides, bakeScale, S.scene);
+    const cut=PaceBlack.level(S);
+    const outputStyles=PaceBlack.styles(S.scene,S.styleOverrides,cut);
+    var projection = projectExportableOverrides(outputStyles, bakeScale, S.scene);
     if (bakeScale) { bakedTrees = await buildScaleBakedTrees(scenes, projection.overrides); step("放大烘焙：算出导出侧几何（" + bakedTrees.count + " 棵树）"); }
     var dirs = S.pkg.resolutions.map(function(r){ return r.dir; });
     dirs.forEach(function(dir){
@@ -4319,7 +4383,7 @@ async function openExportDialog(){
         visibility: S.visibility,
         showHidden: false,
         // 设计背景也是设计的一部分（导出后它就是 background.png），两边都要画上
-        backdrop: (S.bg && S.bg.mode && S.bg.mode !== "none") ? "design" : null
+        symbols:true,backdrop: (S.bg && S.bg.mode && S.bg.mode !== "none") ? "design" : null
       });
     });
     console.log("[导出准备] 校验基准 = 可导出子集；已排除：" + (projection.dropped.length ? projection.dropped.join("、") : "无"));
@@ -4330,7 +4394,10 @@ async function openExportDialog(){
       slotColorKeys:S.linkedSlot?availableSlots(S.scene).map(c=>c.color):[],
       scenes: bakedTrees ? Object.assign({}, scenes, bakedTrees.scenes) : scenes,
       originalBounds: S.originalBounds,
-      styleOverrides: S.styleOverrides, visibility: S.visibility,
+      styleOverrides: outputStyles, visibility: S.visibility,
+      filterSourceBackground:cut?image=>PaceBlack.original(image,cut):null,
+      symbols:Object.fromEntries(dirs.map(dir=>[dir,dialSymbols(scenes[dir],outputStyles,S.visibility)])),
+      symbolSlots:availableSlots(S.scene).map(s=>({id:s.id,prefix:s.prefix})),
       // 导出侧真正执行的缩放/字体：可导出子集（剔掉了做不到的那些）
       exportableOverrides: projection.overrides,
       refScenes: refScenes,
@@ -4818,7 +4885,7 @@ function mirrorSlot(scene,el){
 function slotPatch(scene, ids, anchor, font){
   const patch={};
   for(const c of slotTypes){
-    // Numeric slot, with no icons. Status icons are independent.
+    // Remove the source icons. The editor and exporter supply the dial's own set.
     for(const k of scene.config.keys()) if(k.startsWith(c.prefix)) patch[k]="";
     if(!ids.includes(c.id))continue;
     if(c.rects.length!==1 || !scene.config.has(c.rects[0]) || !scene.config.has(c.font))throw Error("模板不支持 "+METRIC_LABEL[c.id]);
@@ -4855,22 +4922,32 @@ async function previewSlot(id){
   await rebuildCurrentTree();
   buildMetricRow(); selectLayers(["complication:0"]);
 }
+function iconSample(kind,active=false,charging=S.values.batteryCharging){
+  const cv=ce("canvas","iconSample");cv.width=cv.height=40;
+  const style=DialSymbols.styleFor(S.dialId,S.symbolTheme);
+  const icon=DialSymbols.sprite(kind,40,style,active?"#CB1728":"#374151",charging?0:9);
+  cv.getContext("2d").drawImage(icon,0,0);
+  cv.setAttribute("aria-hidden","true");
+  return cv;
+}
 function syncSlotPanel(){
   const panel=$("#slotPanel");
   const active=activeSlot();
   panel.hidden=!active || (S.sel.length>0&&!S.sel.includes("complication:0"));
   if(panel.hidden)return;
   const ids=availableSlots(S.scene).map(c=>c.id);
+  const custom=DialSymbols.choice(dials.find(d=>d.id===S.dialId),S.symbolTheme)!=="off";
   panel.innerHTML='<h3>可切换部件 <span class="tag">预览</span></h3><div class="slotButtons"></div>';
   for(const id of ids){
     const b=ce("button","btn sm"+(id===active?" on":""));
-    b.innerHTML=(id==="heartRate"?studioIcon("heart"):id==="calories"?studioIcon("flame"):"")+esc(METRIC_LABEL[id]||id);
+    if(custom)b.append(iconSample(id,id===active));
+    b.append(METRIC_LABEL[id]||id);
     b.dataset.preview=id;
     b.onclick=()=>previewSlot(id).catch(e=>toast(e.message));
     panel.querySelector(".slotButtons").appendChild(b);
   }
   const opts=ce("details","slotOptions");
-  opts.innerHTML='<summary>设置手表可选项目</summary><p class="hint">应用后，所有尺寸共用选中的项目，只显示数字，沿用当前部件的位置和字体。原有图标及未选项目会移除，可撤销。</p>';
+  opts.innerHTML='<summary>设置手表可选项目</summary><p class="hint">各尺寸沿用当前部件的位置和字体。'+(custom?'自绘图标会随数据切换。':'仅显示数字，原有图标会移除。')+'未选项目将移除，可撤销。</p>';
   const choices=slotTypes.filter(c=>c.rects.length===1 && S.scene.config.has(c.font)&&S.scene.config.has(c.rects[0]));
   const save=ce("button","btn","应用到全部尺寸");
   for(const c of choices){
@@ -4890,11 +4967,24 @@ const lowerDownLayout={
   digits:[[.1625,.5],[.3835,.5],[.6165,.5],[.8375,.5]],scale:3.16,font:CW.tabularSarasa,weight:700,
   top:.16,date:.84,smallScale:1.58,smallWeight:800,metricGap:1.2,calendarGap:.7
 };
+const nikeIds=["nikeAnalog","nikeBounce","nikeCompact","nikeDigital","nikeGlobe","nikeHybrid"];
+const nikeDials=DialSeries.items("nike");
+const nikePrimary=nikeIds.map(id=>nikeDials.find(d=>d.id===id)).filter(Boolean);
+const studioSets=DialSeries.sets;
+const collections={
+  nike:nikePrimary.flatMap(d=>[d,...nikeDials.filter(v=>v!==d&&v.family===d.family)]),
+  pixel:DialSeries.items("pixel"),nothing:DialSeries.items("nothing"),inspired:window.InspiredDials
+};
+function groupOf(d){
+  return Object.keys(collections).find(key=>collections[key].includes(d))||"classic";
+}
 const dials=[
   {id:"stripe",name:"赤纹",bg:{mode:"pattern",pattern:"facets",tones:1,ink:"#E33128",accent:"#FF932D"},...lowerDownLayout},
   {id:"activity",name:"活力双环",bg:{mode:"pattern",pattern:"activity",tones:2,ink:"#65142A",accent:"#3C570B"},
     digits:[[.253,.5],[.413,.5],[.587,.5],[.747,.5]],scale:2.28,font:CW.tabularSarasa,weight:700,
-    top:.255,date:.745,smallScale:1.22,smallWeight:800,metricGap:1.25,calendarGap:.7},
+    top:.26,date:.745,smallScale:1.22,smallWeight:800,metricGap:1.25,calendarGap:.7,
+    centers:{battery:[.364,.26],slot:[.636,.26]},
+    symbols:{battery:[251,260,54,"small"],slot:[505,260,54,"small"]}},
   {id:"red",name:"赤夜",bg:{mode:"gradient",from:"#050001",to:"#920000",angle:180},...lowerDownLayout},
   {id:"paper",name:"白昼",bg:{mode:"color",color:"#F4F1E8"},
     digits:[[.216,.5],[.398,.5],[.602,.5],[.784,.5]],scale:2.22,font:"Helvetica Neue",weight:600,
@@ -4902,42 +4992,113 @@ const dials=[
   {id:"solar",name:"落日",bg:{mode:"pattern",pattern:"eclipse",tones:2,ink:"#BB2010",accent:"#FF6B24"},
     digits:[[.389,.342],[.611,.342],[.389,.658],[.611,.658]],scale:2.48,font:"DIN Condensed",weight:700,
     hour:"#FFF4D6",minute:"#FFFFFF",small:"#FFEDCB",top:.119,date:.881,smallScale:1.05},
-  ...window.ExtraDials, ...window.InspiredDials
+  ...window.ExtraDials,...Object.values(collections).flat()
 ];
+// Familiar top/bottom rows have a known reading order. Keep the original
+// 2+3 and 3+4 centred text groups. Side columns benefit from the icons.
+function rowCenters(d,plain){
+  const placed=plain?{}:d.centers||{},unit=d.smallScale*32/800;
+  const x=plain ? .5 : d.topX??.5,y=plain ? d.rowY : d.top,dateX=plain ? .5 : d.dateX??.5;
+  const metrics=(d.metricGap??1.5)/2,calendar=(d.calendarGap??1.5)/2,day=(d.dayGap??0)/2;
+  return {
+    battery:placed.battery||[x-(1.5+metrics)*unit,y],
+    slot:placed.slot||[x+(1+metrics)*unit,y],
+    weekday:placed.weekday||[dateX-(2+calendar+day)*unit,d.date],
+    month:placed.month||[dateX+(.5+calendar-day)*unit,d.date],
+    day:placed.day||[dateX+(2.5+calendar+day)*unit,d.date]
+  };
+}
+for(const d of dials){
+  const originalY=d.top;
+  if(window.legacyFaceLayout)Object.assign(d,legacyFaceLayout(d));
+  const positions=rowCenters(d,false),{battery,slot,weekday}=positions;
+  d.anchors={battery,slot,calendar:weekday};
+  d.rowY=originalY??(battery[1]+slot[1])/2;
+  if(!d.centers?.weekday&&Math.abs(battery[1]-slot[1])<.015&&Math.abs(d.date-d.rowY)>.45){
+    d.textRows=rowCenters(d,true);
+  }
+}
+function dataRects(d,w,theme){
+  const centers=DialSymbols.choice(d,theme)==="off"&&d.textRows||rowCenters(d,false);
+  const rect=([cx,cy],width,height)=>rectValue({x:(cx-width/2)*w,y:(cy-height/2)*w,w:width*w,h:height*w});
+  return {
+    "metric:battery":rect(centers.battery,.23,.1),"complication:0":rect(centers.slot,.23,.1),
+    weekday:rect(centers.weekday,.16,.09),dateMonth:rect(centers.month,.09,.09),dateDay:rect(centers.day,.09,.09)
+  };
+}
+async function setSymbolTheme(theme){
+  if(!Object.hasOwn(DialSymbols.names,theme))throw Error("无效的图标样式");
+  if(theme===S.symbolTheme)return;
+  const d=dials.find(d=>d.id===S.dialId);
+  const move=d?.textRows&&(DialSymbols.choice(d,theme)==="off")!==(DialSymbols.choice(d,S.symbolTheme)==="off");
+  pushUndo();
+  if(move){
+    // Translate each existing rectangle by its preset delta. Manual offsets,
+    // edited colours, hidden fields and all linked alternatives survive.
+    if(S.syncAll&&S.edits.some(e=>e.sync&&S.pkg.resolutions.some(r=>r.dir!==e.tree&&!e.appliedTo.includes(r.dir))))await applyEditsToOtherTrees();
+    for(const {dir,width} of S.pkg.resolutions){
+      const before=dataRects(d,width,S.symbolTheme),after=dataRects(d,width,theme);
+      const configText=S.configByTree[dir],sc={configText,config:CW.parseWatchfaceConfigText(configText)};
+      const keys={
+        "metric:battery":["battery_level_rect"],"complication:0":availableSlots(sc).flatMap(c=>c.rects),
+        weekday:["english_date_week_rect"],dateMonth:["english_date_month_rect"],dateDay:["english_date_day_rect"]
+      };
+      const patch={};
+      // Older LOWER DOWN projects expressed the slot relative to a 30%
+      // origin. Convert its active candidates together on first opt-in.
+      const origin=CW.parseConfigPos(sc.config.get("rect_control1_pos"));
+      const translate=origin&&(origin.x||origin.y)&&theme!=="off";
+      if(translate)patch.rect_control1_pos="{0,0}";
+      for(const [id,list] of Object.entries(keys)){
+        const a=CW.parseConfigRect(before[id]),b=CW.parseConfigRect(after[id]);
+        const dx=b.x0-a.x0,dy=b.y0-a.y0,dw=b.x1-a.x1-dx,dh=b.y1-a.y1-dy;
+        const shift=r=>({x:r.x+dx,y:r.y+dy,w:r.w+dw,h:r.h+dh});
+        for(const key of list){
+          const r=CW.parseConfigRect(sc.config.get(key));
+          if(!r)continue;
+          const point=translate&&id==="complication:0"?origin:{x:0,y:0};
+          patch[key]=rectValue(shift({x:r.x0+point.x,y:r.y0+point.y,w:r.x1-r.x0,h:r.y1-r.y0}));
+        }
+        if(S.geometry[dir]?.[id])S.geometry[dir][id]=shift(S.geometry[dir][id]);
+      }
+      S.configByTree[dir]=CW.setConfigValues(sc,patch);
+    }
+  }
+  S.symbolTheme=theme;S.exportCtx=null;
+  if(theme==="off")delete S.values.batteryCharging;
+  if(move)await rebuildCurrentTree();
+  render();
+}
+function dialSymbols(scene,overrides,visibility,preview){
+  const d=preview||dials.find(d=>d.id===S.dialId);
+  return DialSymbols.plan(d,scene,preview?DialSymbols.defaultTheme(d):S.symbolTheme,preview?d.bg:S.bg,overrides,visibility,PaceBlack.level(S));
+}
 const demoTime={hour:12,minute:22,second:0,month:9,day:11,weekdayIndex:4};
 const demoValues={battery:"82",calories:"534",heartRate:"96"};
 const dialName=id=>dials.find(d=>d.id===id)?.name;
 let demoPkg;
 async function buildDial(pkg,r,d){
   const sc=await CW.buildScene(pkg,r.dir);
-  const w=r.width, unit=d.smallScale*32/800;
-  const topX=d.topX??.5, dateX=d.dateX??.5;
-  // Keep the combined rows centred as the space between groups changes.
-  // Each row starts with 2 + 3 or 3 + 4 character cells, respectively.
-  const metricHalf=(d.metricGap??1.5)/2, calendarHalf=(d.calendarGap??1.5)/2,dayHalf=(d.dayGap??0)/2;
-  const rect=(cx,cy,width,height)=>rectValue({x:(cx-width/2)*w,y:(cy-height/2)*w,w:width*w,h:height*w});
-  const origin=Math.round(.3*w);
+  const w=r.width,rects=dataRects(d,w,DialSymbols.defaultTheme(d));
   const patch={
-    ...slotPatch(sc,["heartRate","calories"],rect(topX+(1+metricHalf)*unit-origin/w,d.top,.23,.1),"11x20"),
-    rect_control1_pos:posValue({x:origin,y:0}),battery_level_rect:rect(topX-(1.5+metricHalf)*unit,d.top,.23,.1),battery_level_font:"11x20",
+    ...slotPatch(sc,["heartRate","calories"],rects["complication:0"],"11x20"),
+    rect_control1_pos:"{0,0}",battery_level_rect:rects["metric:battery"],battery_level_font:"11x20",
     watchface_time_format:"0",colon_icon:"",time_second_high_pos:"",time_second_high_font:"",time_second_low_pos:"",time_second_low_font:"",
-    english_date_week_rect:rect(dateX-(2+calendarHalf+dayHalf)*unit,d.date,.16,.09),
-    english_date_month_rect:rect(dateX+(.5+calendarHalf-dayHalf)*unit,d.date,.09,.09),
-    english_date_day_rect:rect(dateX+(2.5+calendarHalf+dayHalf)*unit,d.date,.09,.09)
+    english_date_week_rect:rects.weekday,english_date_month_rect:rects.dateMonth,english_date_day_rect:rects.dateDay
   };
   for(const k of sc.config.keys()) if(/^control_(bluetooth|no_disturb)_/.test(k))patch[k]="";
   const file=sc.element("autoTime").font.folder.files[0];
-  const [xs,ys]=[0,1].map(i=>d.digits.map(p=>p[i]));
+  const [xs,ys]=[0,1].map(i=>(d.digits||[]).map(p=>p[i]));
   const mid=v=>(Math.min(...v)+Math.max(...v))/2;
   const raw=(v,arr)=>w*(mid(arr)+(v-mid(arr))/d.scale);
   const geometry={}, styles={};
-  ["hour_high","hour_low","minute_high","minute_low"].forEach((part,i)=>{
+  if(xs.length)["hour_high","hour_low","minute_high","minute_low"].forEach((part,i)=>{
     const id="timeDigit:"+part.replace("_","s.");
     const box={x:raw(xs[i],xs)-file.width/2,y:raw(ys[i],ys)-file.height/2,w:file.width,h:file.height};
     patch["time_"+part+"_pos"]=posValue(box);
-    patch["time_"+part+"_font"]=sc.config.get("autoalign_time_font");
+    patch["time_"+part+"_font"]=d.digitFolders?.[i]||sc.config.get("autoalign_time_font");
     geometry[id]=box;
-    styles[id]={fontFamily:d.font,fontWeight:d.weight,scale:d.scale,color:i<2?d.hour:d.minute};
+    styles[id]={fontFamily:d.digitFonts?.[i]||d.font,fontWeight:d.weight,scale:d.scale,color:d.digitColors?.[i]||(i<2?d.hour:d.minute)};
     if(d.italic)styles[id].fontStyle="italic";
   });
   for(const id of ["metric:battery","complication:0","weekday","dateMonth","dateDay"]){
@@ -4953,6 +5114,7 @@ async function buildDial(pkg,r,d){
     }
     styles["metric:battery"].batteryRing="#33DDFF";
   }
+  if(d.hands)NikeHands.configure(d,r,patch,geometry,styles);
   CW.setConfigValues(sc,patch);
   return {geometry,styles,text:sc.configText};
 }
@@ -4966,9 +5128,10 @@ async function loadDefault(id="stripe"){
       await openFaceBytes(b64ToU8(data.zip),data.name);
       demoPkg=S.pkg;
       S.sample=true;S.live=false;S.time={...demoTime};S.values={...demoValues};
-      S.tree=S.pkg.previewResolution().dir;
     }else pushUndo();
-    S.dialId=d.id;S.linkedSlot=true;S.complication=activeSlot()==="heartRate"?"heartRate":"calories";
+    if(window.NikeHands)await NikeHands.select(S,d,demoPkg);
+    S.dialId=d.id;S.symbolTheme=DialSymbols.defaultTheme(d);S.linkedSlot=true;S.complication=activeSlot()==="heartRate"?"heartRate":"calories";
+    delete S.values.batteryCharging;
     S.bg={mode:"none",color:"#000000",from:"#050001",to:"#920000",angle:180,...d.bg};
     loadBgImage();
     S.styleOverrides={};S.geometry={};S.added={};S.addItems={};S.locks={};S.edits=[];
@@ -4994,15 +5157,16 @@ function dialPreview(d){
 }
 async function renderDialPreview(d){
   if(!demoPkg)demoPkg=await CW.openZip(b64ToU8(window.studioDemo.zip).buffer);
-  const r=demoPkg.previewResolution();
-  const {text,geometry,styles}=await buildDial(demoPkg,r,d);
-  const scene=await CW.buildScene(demoPkg,r.dir,{configText:text,complication:"calories"});
+  const pkg=window.NikeHands?await NikeHands.preview(d,demoPkg):demoPkg;
+  const r=pkg.deviceResolution();
+  const {text,geometry,styles}=await buildDial(pkg,r,d);
+  const scene=await CW.buildScene(pkg,r.dir,{configText:text,complication:"calories"});
   for(const [id,box] of Object.entries(geometry))scene.element(id).bounds=box;
   const cv=ce("canvas");cv.width=cv.height=384;
   const ctx=cv.getContext("2d");ctx.scale(384/scene.width,384/scene.height);
   paintDesignBg(ctx,scene.width,scene.height,d.bg);
-  paintSceneInto(ctx,scene,makePaintState(scene,{time:{...demoTime,hour:10,minute:28},values:demoValues,
-    styleOverrides:styles,visibility:{dateSeparator:false},replaceBackground:true}));
+  paintSceneInto(ctx,scene,makePaintState(scene,{time:{...demoTime,hour:10,minute:d.hands||d.family?9:28},values:demoValues,
+    styleOverrides:styles,symbols:true,preset:d,visibility:{dateSeparator:false},replaceBackground:true}));
   return cv;
 }
 async function makeDialCard(d,inline){
@@ -5012,24 +5176,78 @@ async function makeDialCard(d,inline){
   if(inline)b.dataset.preset=d.id;
   else{
     b.dataset.dial=d.id;
-    b.dataset.group=window.InspiredDials.includes(d)?"inspired":"classic";
+    b.dataset.group=groupOf(d);
   }
+  const nike=nikeDials.includes(d);
+  b.title=nike?"Nike "+d.family+" · "+d.name:d.name;
   b.append(cv,ce("strong",null,d.name));
   if(d.id==="activity")b.append(ce("small",null,"实验款 · 待实机验证"));
+  if(!inline&&nike)b.append(ce("small",null,"Nike "+d.family));
   b.setAttribute("aria-pressed",d.id===S.dialId);
-  b.onclick=async()=>{
-    if(!S.sample&&!confirm("切换到内置款式将关闭当前工程。请先保存需要保留的修改。继续吗？"))return;
-    if(!inline)$("#gallery").close();
-    try{await loadDefault(d.id);}
-    catch(e){toast(e.message);}
-  };
+  b.onclick=()=>activateDial(d,inline);
   return b;
 }
-async function fillInspiredCards(){
-  const cards=$("#inspiredCards");
-  for(const d of window.InspiredDials)cards.append(await makeDialCard(d,true));
+async function activateDial(d,inline){
+  if(!S.sample&&!confirm("切换到内置款式将关闭当前工程。请先保存需要保留的修改。继续吗？"))return;
+  if(!inline)$("#gallery").close();
+  try{await loadDefault(d.id);}
+  catch(e){toast(e.message);}
 }
-async function openGallery(){
+const cardsReady=new Map();
+function prepareCards(key){
+  if(!cardsReady.has(key)){
+    // Keep the six originals within easy reach, then show every alternative
+    // as its own selectable thumbnail. Nothing is nested behind a family.
+    const group=key==="nike"?[...nikePrimary,...collections.nike.filter(d=>!nikePrimary.includes(d))]:collections[key];
+    const task=Promise.all(group.map(d=>makeDialCard(d,true))).then(tiles=>{
+      if(cardsReady.get(key)!==task)return;
+      $("#"+key+"Cards").replaceChildren(...tiles);
+      markPresets();
+    });
+    cardsReady.set(key,task);
+  }
+  return cardsReady.get(key);
+}
+function markPresets(){
+  for(const b of document.querySelectorAll("#inspiration [data-preset]")){
+    b.setAttribute("aria-pressed",b.dataset.preset===S.dialId);
+  }
+}
+function showCollection(key){
+  const tabs=$("#inspirationTabs");
+  tabs.dataset.active=key;
+  for(const b of tabs.children){
+    const on=b.dataset.set===key;
+    b.setAttribute("aria-pressed",on);
+    $("#"+b.dataset.set+"Cards").hidden=!on;
+  }
+  $("#browseDials").textContent="大图浏览 · "+collections[key].length+" 款";
+  markPresets();
+  return prepareCards(key);
+}
+function fillInspiredCards(){
+  const tabs=$("#inspirationTabs");
+  for(const b of tabs.children)b.onclick=()=>{
+    // Switching from the end of a long collection should reveal the first
+    // row of the new one. Selecting a tile preserves the current scroll.
+    const panel=$("#design");
+    const delta=$("#inspiration").getBoundingClientRect().top-panel.getBoundingClientRect().top;
+    if(delta<0)panel.scrollTop+=delta;
+    showCollection(b.dataset.set).catch(e=>toast(e.message));
+  };
+  $("#browseDials").onclick=()=>openGallery(tabs.dataset.active).catch(e=>toast(e.message));
+  return showCollection(tabs.dataset.active||"nike");
+}
+let previewLevel=PaceBlack.level(S);
+function syncPreviewLevel(){
+  const level=PaceBlack.level(S);
+  if(previewLevel===level)return;
+  previewLevel=level;
+  dialPreviews.clear();cardsReady.clear();
+  $("#dialCards").replaceChildren();
+  prepareCards($("#inspirationTabs").dataset.active||"nike").catch(e=>toast(e.message));
+}
+async function openGallery(requestedGroup){
   const dialog=$("#gallery"),cards=$("#dialCards");
   const showGroup=group=>{
     for(const b of $("#dialGroups").children)b.setAttribute("aria-pressed",b.dataset.group===group);
@@ -5044,12 +5262,26 @@ async function openGallery(){
     cards.replaceChildren(tiles);
   }
   for(const tile of cards.children)tile.setAttribute("aria-pressed",tile.dataset.dial===S.dialId);
-  showGroup(cards.querySelector('[aria-pressed="true"]')?.dataset.group||"classic");
+  showGroup(requestedGroup||cards.querySelector('[aria-pressed="true"]')?.dataset.group||"classic");
   dialog.showModal();
 }
 function setTab(data){
   $("#dataPanel").hidden=!data; $("#design").hidden=data;
   $("#designTab").classList.toggle("active",!data);$("#timeTab").classList.toggle("active",data);
+}
+let backgroundThumb;
+function syncBackgroundThumb(bg){
+  const card=$("#bgPreview"),cut=PaceBlack.level(S);
+  const source=bg.mode==="image"?S.bgImage:bg.mode==="none"?S.scene.element("background")?.image:null;
+  const key=[cut,bg.mode,bg.color,bg.from,bg.to,bg.angle,bg.pattern,bg.tones,bg.ink,bg.accent,S.backdrop].join("/");
+  if(key===backgroundThumb?.key&&source===backgroundThumb.source)return;
+  backgroundThumb={key,source};
+  card.style.backgroundColor=bg.mode==="color"?PaceBlack.color(bg.color,cut):S.backdrop==="white"?"#f7f7f8":"#12161e";
+  const cn=ce("canvas");cn.width=cn.height=240;
+  const c=cn.getContext("2d",{willReadFrequently:true});
+  if(bg.mode==="none"&&source)c.drawImage(PaceBlack.original(source,cut),0,0,240,240);
+  else if(bg.mode!=="color")paintDesignBg(c,240,240,bg);
+  card.style.backgroundImage=bg.mode==="color"?"none":'url("'+cn.toDataURL()+'")';
 }
 function syncWorkspace(){
   $("#sampleTag").hidden=!dialName(S.dialId);
@@ -5063,7 +5295,7 @@ function syncWorkspace(){
   $("#preview").innerHTML=studioIcon(S.preview?"close":"play")+(S.preview?"退出":"预览");
   $("#backdrop").value=S.backdrop;
   $("#btnGrid").classList.toggle("on",S.grid);
-  for(const [key,v] of Object.entries({btnCircle:S.circleMask,btnHidden:S.showHidden,syncSwitch:S.syncAll,btnLive:S.live})){
+  for(const [key,v] of Object.entries({btnCircle:S.circleMask,btnHidden:S.showHidden,syncSwitch:S.syncAll,btnLive:S.live,blackMode:S.blackMode})){
     const b=$("#"+key);b.classList.toggle("on",!!v);b.setAttribute("role","switch");b.setAttribute("aria-checked",!!v);
   }
   const pending=S.edits.filter(e=>e.sync&&S.pkg.resolutions.some(r=>r.dir!==e.tree&&!e.appliedTo.includes(r.dir))).length;
@@ -5071,11 +5303,20 @@ function syncWorkspace(){
   $("#syncBtn").disabled=!pending;
   syncSlotPanel();syncTimeInputs();
   if($("#workspace").hidden)return;
-  for(const b of $("#inspiredCards").children)b.setAttribute("aria-pressed",b.dataset.preset===S.dialId);
+  $("#blackThreshold").value=S.blackThreshold;
+  $("#blackThreshold").disabled=!S.blackMode;
+  $("#blackValue").value=S.blackMode?S.blackThreshold+"%":"关";
+  syncPreviewLevel();
+  const tabs=$("#inspirationTabs");
+  if(tabs.dataset.current!==(S.dialId||"")){
+    tabs.dataset.current=S.dialId||"";
+    const key=groupOf(dials.find(d=>d.id===S.dialId));
+    if(key!=="classic")showCollection(key).catch(e=>toast(e.message));
+    else markPresets();
+  }
   syncDialColors();
-  const bg=S.bg, card=$("#bgPreview");
-  card.style.backgroundColor=bg.mode==="color"?bg.color:S.backdrop==="white"?"#f7f7f8":"#12161e";
-  card.style.backgroundImage=bg.mode==="image"&&bg.image?.startsWith("data:image/")?'url("'+bg.image+'")':bg.mode==="gradient"?"linear-gradient("+bg.angle+"deg,"+bg.from+","+bg.to+")":"none";
+  const bg=S.bg;
+  syncBackgroundThumb(bg);
   $("#bgCaption").textContent=({none:"原始背景",gradient:"渐变 · "+bg.angle+"°",image:bg.name||"图片",color:bg.color})[bg.mode];
   syncPatterns(bg);
   const sw=$("#swatches");
@@ -5124,10 +5365,12 @@ function colorTargets(key){
 function applyColors(patch,record=true){
   if(record)pushUndo();
   for(const [key,color] of Object.entries(patch)){
+    if(key==="digitColors")continue;
     if(colorLayers[key]){
       for(const el of colorTargets(key))setStyle(el.id,{color});
     }else S.bg[key]=color;
   }
+  if(patch.digitColors)timeDigits().forEach((el,i)=>setStyle(el.id,{color:patch.digitColors[i]}));
   S.exportCtx=null;
   render();
 }
@@ -5137,6 +5380,10 @@ function schemeColors([,a,b,ground,tint]){
   if(bg.mode==="color")colors.color=ground;
   if(bg.mode==="gradient")Object.assign(colors,{from:ground,to:tint});
   if(bg.mode==="pattern"){
+    for(const set of studioSets){
+      const custom=set.scheme?.(bg.pattern,a,b);
+      if(custom)return custom;
+    }
     if(bg.pattern==="press"){
       // The digits sit on paper shapes, while both data rows sit on black.
       Object.assign(colors,{hour:"#070305",minute:"#070305",ink:a,accent:b});
@@ -5162,6 +5409,25 @@ function bindColorInputs(group,label,change){
   group.append(picker,hex);
 }
 function bindDialColors(){
+  for(const [id,name] of Object.entries(DialSymbols.names))$("#symbolTheme").add(new Option(name,id));
+  $("#symbolTheme").onchange=e=>setSymbolTheme(e.target.value).catch(err=>toast(err.message));
+  $("#chargePreview").onclick=()=>{
+    S.values.batteryCharging=!S.values.batteryCharging;
+    render();
+  };
+  $("#blackMode").onclick=()=>{
+    pushUndo();S.blackMode=!S.blackMode;S.exportCtx=null;
+    render();
+  };
+  let adjusting=false;
+  const slider=$("#blackThreshold");
+  slider.oninput=()=>{
+    if(!adjusting)pushUndo();
+    adjusting=true;S.blackThreshold=Number(slider.value);S.exportCtx=null;
+    $("#blackValue").value=S.blackThreshold+"%";drawFace();
+  };
+  slider.onchange=slider.onblur=()=>{if(adjusting){adjusting=false;render();}};
+  slider.ondblclick=()=>{pushUndo();S.blackThreshold=PaceBlack.defaults.blackThreshold;S.exportCtx=null;render();};
   for(const set of colorSets){
     const [name,a,b]=set,button=ce("button","swatch");
     button.setAttribute("aria-label",name);button.title=name;
@@ -5177,15 +5443,29 @@ function bindDialColors(){
   }
   $("#resetColors").onclick=()=>{
     const d=dials.find(d=>d.id===S.dialId);
-    const patch={hour:d.hour,minute:d.minute,small:d.small,dateColor:d.dateColor||d.small};
+    const patch={hour:d.hour,minute:d.minute,small:d.small,dateColor:d.dateColor||d.small,digitColors:d.digitColors};
     // Keep any user-chosen image, pattern and gradient direction intact.
     if(d.bg.mode===S.bg.mode){
-      for(const key of paletteFields())if(d.bg[key])patch[key]=d.bg[key];
+      // Schemes also set the second ink while a pattern is in single-tone mode.
+      const keys=S.bg.mode==="pattern"?["ink","accent"]:paletteFields();
+      for(const key of keys)if(d.bg[key])patch[key]=d.bg[key];
     }
     applyColors(patch);
   };
 }
 function syncDialColors(){
+  const d=dials.find(d=>d.id===S.dialId),hasIcons=!!d?.symbols;
+  const showIcons=DialSymbols.choice(d,S.symbolTheme)!=="off";
+  $("#symbolControls").hidden=!hasIcons;
+  $("#symbolTheme").options[0].text="随表盘 · "+DialSymbols.names[DialSymbols.choice(d,"auto")];
+  $("#symbolTheme").value=S.symbolTheme;
+  const charging=S.values.batteryCharging===true;
+  $("#chargePreview").classList.toggle("on",charging);
+  $("#chargePreview").setAttribute("aria-pressed",charging);
+  $("#chargePreview").hidden=!showIcons;
+  $("#chargePreview").disabled=S.visibility["metric:battery"]===false&&!charging;
+  $("#chargePreview").textContent=charging?"退出充电":"预览充电";
+  if(showIcons)$("#chargePreview").prepend(iconSample("battery",charging,!charging));
   const fields=paletteFields(),values={};
   for(const key of Object.keys(colorLabels)){
     const group=$("#dial-"+key);
@@ -5197,16 +5477,25 @@ function syncDialColors(){
     const picker=group.querySelector('[type=color]'),hex=group.querySelector('[type=text]');
     const value=[...unique][0];
     values[key]=unique.size===1?value:"";
+    const black=values[key]&&PaceBlack.color(value,PaceBlack.level(S))!==value;
+    group.classList.toggle("toBlack",!!black);
+    group.title=black?"原色 "+value+"，黑色模式下显示为 #000000":colorLabels[key];
     if(picker.value!==value.toLowerCase())picker.value=value;
     hex.placeholder="混合";
     if(document.activeElement!==hex)hex.value=values[key];
   }
-  $("#dialColors").hidden=!Object.keys(values).length;
+  $("#colorSets").hidden=!Object.keys(values).length;
   $("#resetColors").hidden=!dialName(S.dialId);
   const buttons=$("#colorSets").children;
   colorSets.forEach((set,i)=>{
     const patch=schemeColors(set);
-    const on=Object.entries(values).every(([key,value])=>patch[key]===value);
+    const on=Object.entries(values).every(([key,value])=>{
+      if(patch.digitColors&&(key==="hour"||key==="minute")){
+        const start=key==="hour"?0:2;
+        return colorTargets(key).every((el,i)=>effStyle(el).color?.toUpperCase()===patch.digitColors[start+i]?.toUpperCase());
+      }
+      return patch[key]?.toUpperCase()===value;
+    });
     buttons[i].classList.toggle("chosen",on);
     buttons[i].setAttribute("aria-pressed",on);
   });
@@ -5217,6 +5506,7 @@ function setPattern(patch,record=true){
   loadBgImage();render();
 }
 function bindPatterns(){
+  $("#patternPanel").ontoggle=()=>{if($("#patternPanel").open)syncPatterns(S.bg);};
   for(const [pattern,name] of Object.entries(DialPatterns.names)){
     const b=ce("button","patternTile");
     b.dataset.pattern=pattern;
@@ -5244,21 +5534,20 @@ function bindPatterns(){
 function syncPatterns(bg){
   const opts=DialPatterns.options(bg), enabled=bg.mode==="pattern";
   // The selected tile changes independently of the palette shared by all tiles.
-  const key=JSON.stringify([opts.tones,opts.ink,opts.tones===2?opts.accent:null]);
+  const cut=PaceBlack.level(S);
+  const key=JSON.stringify([cut,opts.tones,opts.ink,opts.tones===2?opts.accent:null]);
   const tiles=$("#patterns");
-  const changed=tiles.dataset.preview!==key;
-  tiles.dataset.preview=key;
+  const changed=$("#patternPanel").open&&tiles.dataset.preview!==key;
+  if(changed)tiles.dataset.preview=key;
   for(const b of tiles.children){
     const pattern=b.dataset.pattern;
-    if(changed)b.style.backgroundImage='url("'+DialPatterns.thumbnail({...opts,pattern})+'")';
+    if(changed)b.style.backgroundImage='url("'+DialPatterns.thumbnail({...opts,pattern},160,cut)+'")';
     b.setAttribute("aria-pressed",enabled&&opts.pattern===pattern);
   }
   $("#patternSettings").hidden=!enabled;
   if(!enabled)return;
   const name=DialPatterns.names[opts.pattern]||dials.find(d=>d.bg.pattern===opts.pattern)?.name||"表盘图案";
   $("#bgCaption").textContent=name+(opts.tones===2?" · 双色":" · 单色");
-  const card=$("#bgPreview");
-  card.style.backgroundImage=tiles.querySelector('[aria-pressed="true"]')?.style.backgroundImage||'url("'+DialPatterns.thumbnail(opts)+'")';
   for(const b of $("#toneModes").children)b.setAttribute("aria-pressed",+b.dataset.tones===opts.tones);
   $("#color-accent").hidden=opts.tones!==2;
   for(const k of ["ink","accent"]){
@@ -5509,7 +5798,7 @@ function tick(){
 window.CorosFaceStudio = {
   version:"4",loadPreset:loadDefault,dials,layoutTimeRow,spaceTimeDigits,portableProject,previewSlot,setSlotOptions,availableSlots:()=>availableSlots(S.scene).map(c=>c.id),
   switchTree,selectLayers,moveBy,styleAll,visAll,alignSelection,handleProjectFiles,applyCorosLinkImport,
-  runExport,loadBgImage,paintRectOf,renderTreeToCanvas,labelCN,caps,activeSlot,
+  runExport,loadBgImage,paintRectOf,renderTreeToCanvas,labelCN,caps,activeSlot,setSymbolTheme,
   state:S,
   getScene:function(){ return S.scene; },
   getProject:projectJSON,
@@ -5544,7 +5833,11 @@ bindWorkspace();
 bindTimeMachine();
 syncTimeInputs();
 tick();
-var ready = loadDefault().catch(e=>{console.error(e); toast("无法载入示例，请打开表盘文件");});
+// Offline collection links can open a known built-in dial. Never interpret
+// the fragment as a filename or let later hash changes replace an edit.
+const targetPreset=new URLSearchParams(location.hash.slice(1)).get("preset");
+const initialDial=dials.find(d=>d.id===targetPreset);
+var ready = loadDefault(initialDial?.id).catch(e=>{console.error(e); toast("无法载入示例，请打开表盘文件");});
 window.CorosFaceStudio.ready=ready;
 ready.then(fillInspiredCards).catch(e=>toast("无法载入灵感系列："+e.message));
 })();

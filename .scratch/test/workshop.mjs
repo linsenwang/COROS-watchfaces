@@ -70,13 +70,15 @@ try{
      return pixels.some((v,i)=>i%4===3&&v>127);
    })];
  }));
- assert.equal(fonts.length,10);
+ assert.equal(fonts.length,10+await page.evaluate(()=>Object.values(window.DialSeries?.fonts||{}).filter(f=>!f.internal).length));
  for(const result of fonts)assert.deepEqual(result,[10,true]);
  await page.click('#dialGroups [data-group="classic"]');
  await page.click('[data-dial="offset"]');await page.waitForFunction(()=>CorosFaceStudio.state.dialId==='offset'&&!document.querySelector('#loader.on'));
  await page.click('#btnUndo');await page.waitForFunction(()=>CorosFaceStudio.state.dialId==='stripe');
  assert.equal(await page.$eval('#patternPanel',p=>p.open),false);
  assert.equal(await page.$eval('#inspiration',p=>p.open),true);
+ await page.click('#inspirationTabs [data-set="inspired"]');
+ await page.waitForSelector('#inspiredCards button',{visible:true});
  assert.equal(await page.$$eval('#inspiredCards button',els=>els.length),9);
  const choose=async id=>{
    await page.click('#inspiredCards [data-preset="'+id+'"]');
@@ -86,6 +88,25 @@ try{
    const {styleOverrides,bg}=CorosFaceStudio.state;
    return {bg,styles:Object.fromEntries(Object.entries(styleOverrides).map(([k,v])=>[k,v.color]))};
  });
+ const stripe=await colors();
+ const pairs=new Set();
+ const swatches=await page.$$('#colorSets button');
+ assert.equal(swatches.length,8);
+ for(const button of swatches){
+   await button.click();
+   const {bg,styles}=await colors();
+   assert.equal(bg.pattern,'facets');
+   const hour=styles['timeDigit:hours.high'],minute=styles['timeDigit:minutes.high'];
+   assert.notEqual(hour,minute);
+   assert.equal(styles['metric:battery'],hour);
+   assert.equal(styles.weekday,minute);
+   pairs.add(hour+minute);
+   assert.equal(await button.evaluate(b=>b.getAttribute('aria-pressed')),'true');
+   assert.equal(await page.$$eval('#colorSets .chosen',els=>els.length),1);
+ }
+ assert.equal(pairs.size,swatches.length);
+ await page.click('#resetColors');
+ assert.deepEqual(await colors(),stripe);
  await choose('ember');
  const ember=await colors();
  await page.click('#colorSets [aria-label="薄荷"]');
@@ -113,6 +134,7 @@ try{
  assert.deepEqual(await colors(),press);
  await page.evaluate(()=>CorosFaceStudio.loadPreset('stripe'));
  await page.click('#patternPanel summary');
+ await page.waitForFunction(()=>!!document.querySelector('#patterns button')?.style.backgroundImage);
  const patterns=['eclipse','ridge','wave','orbit','facets','contour','meteor','dunes','dots','aurora','globe','fan','neon','indices','bands','sprint','panels','cut','press'];
  assert.deepEqual(await page.$$eval('#patterns button',els=>els.map(b=>b.dataset.pattern)),patterns);
  const thumbnails=()=>page.$$eval('#patterns button',els=>els.map(b=>b.style.backgroundImage));

@@ -528,7 +528,9 @@
                     other.colorKeys || [], other.visibleKey ? [other.visibleKey] : [])
             .forEach(function (k) { if (k) others[k] = (others[k] || 0) + 1; });
         });
-        var own = [].concat(el.posKeys || [], el.rectKeys || [], el.fontKey ? [el.fontKey] : []);
+        // The hands and pivot rotate around a shared centre. Hide a component
+        // by clearing only its icon path, keeping the common origin untouched.
+        var own = el.kind==="analog"?[]:[].concat(el.posKeys || [], el.rectKeys || [], el.fontKey ? [el.fontKey] : []);
         if (el.visibleKey && el.visibleKey !== el.fontKey) own.push(el.visibleKey);
         var extra = [];
         var suffixes = GROUP_SIBLING_SUFFIX[el.kind];
@@ -710,7 +712,13 @@
         per.batteryRing={...b,color:batteryStyle.batteryRing};
       }
 
-
+      if(input.symbols?.[dir]){
+        per.symbols=global.DialSymbols.prepare(input,dir,scene,byName,(key,value)=>{
+          // slotPatch cleared the original, template-specific icon paths.
+          if(!config.has(key))throw Error("缺少自绘图标配置 "+key);
+          edits.set(key,value);
+        });
+      }
       if (per.newKeys && per.newKeys.length) {
         unexportable.push({ elementId: "(config)", kind: "config", feature: "新增键",
           why: "这些键在原 config.txt 中不存在，本导出器只能改值、不能插行：" + per.newKeys.join("、") });
@@ -940,6 +948,10 @@
 
     // Update every native frame, never flatten the sample charge into the background.
     for (const p of planSpec.patched) {
+      for(const {name,symbol,id,index} of p.stats.symbols||[]){
+        const tile=global.DialSymbols.sprite(id,symbol.size,symbol.style,symbol.color,index);
+        replacements.set(name,await pngBytesFromCanvas(tile));
+      }
       const ring=p.stats.batteryRing;
       if (!ring) continue;
       for (let i=0;i<12;i++) {
@@ -998,15 +1010,33 @@
             var bBmp = await bitmapFromBytes(origBg.bytes);
             var bw = bBmp.width || bScene.width, bh = bBmp.height || bScene.height;
             var bk = Math.max(bScene.width / bw, bScene.height / bh);
-            bctx.drawImage(bBmp, (bScene.width - bw * bk) / 2, (bScene.height - bh * bk) / 2, bw * bk, bh * bk);
+            const image=input.filterSourceBackground?input.filterSourceBackground(bBmp):bBmp;
+            bctx.drawImage(image, (bScene.width - bw * bk) / 2, (bScene.height - bh * bk) / 2, bw * bk, bh * bk);
             if (bBmp.close) { try { bBmp.close(); } catch (e2) { /* 忽略 */ } }
           } catch (e3) { /* 原 PNG 解不开就只用背景 */ }
         }
+        const calendar=input.symbols?.[bdir]?.calendar;
+        if(calendar)global.DialSymbols.draw(bctx,calendar,"calendar");
         var bgPng = await pngBytesFromCanvas(bcanvas);
         if (bgPng.length) {
           replacements.set(bTarget, bgPng);
           report.background.push({ tree: bdir, path: bTarget, w: bScene.width, h: bScene.height, bytes: bgPng.length });
         }
+      }
+    }
+
+    // Imported ZIPs can have only an embedded background and no new design
+    // layer. Keep unmodified images byte-for-byte, including transparent art.
+    if (!input.paintBackground && input.filterSourceBackground) {
+      for (const [dir,sc] of Object.entries(input.scenes)) {
+        const source=sc.element("background")?.image;
+        const path=dir+"/"+String(sc.config.get("background_icon")||"").replace(/\\/g,"/");
+        if (!source||!byName.has(path)) continue;
+        const filtered=input.filterSourceBackground(source);
+        if (filtered===source) continue;
+        const png=await pngBytesFromCanvas(filtered);
+        replacements.set(path,png);
+        report.background.push({tree:dir,path,w:filtered.width,h:filtered.height,bytes:png.length});
       }
     }
 

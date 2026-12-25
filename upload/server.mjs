@@ -31,7 +31,8 @@ export async function start({html,send=fetch,port=defaultPort,reuse=false}={}){
   const assets=new Map();
   if(!html){
     for(const path of ["coros-watchface-renderer.js","coros-face-exporter.js","COROS_Wearables_Logo.png",
-      "studio/controls.js","studio/minimal.js","studio/patterns.js","studio/demo.js","studio/editor.css","upload/client.js"]){
+      ...Array.from(source.matchAll(/<script src="(studio\/[a-z0-9-]+\.js)">/g),m=>m[1]),
+      "studio/editor.css","upload/client.js"]){
       assets.set("/"+path,readFileSync(new URL("../"+path,import.meta.url)));
     }
   }
