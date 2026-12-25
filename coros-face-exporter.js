@@ -371,9 +371,7 @@
       : { ok: false, why: (el.font ? "该元素没有字体文件夹，字号无法烘进贴图"
             : el.kind === "progressArc" ? "弧形几何来自 config 的进度弧字段"
             : "字号靠烘进字形贴图实现；该元素没有字体文件夹") };
-    support.color = (el.kind === "progressArc")
-      ? { ok: false, why: "弧形颜色来自 kcal_progress_arc_color" }
-      : (el.kind === "background")
+    support.color = (el.kind === "background")
         ? { ok: false, why: "背景是贴图，没有文字颜色键" }
         : (el.kind === "dateSeparator")
           ? { ok: false, why: "日期分隔符只能借用月份/日期的颜色键（会连日期数字一起改色）" }
@@ -701,6 +699,18 @@
           why: dir + " 里没有 " + iconPath + " 这个条目；导出器只改值、不插行，所以这棵树画不了背景图片" });
       }
 
+      const batteryStyle=(input.exportableOverrides || input.styleOverrides || {})["metric:battery"];
+      if (batteryStyle?.batteryRing && input.visibility["metric:battery"]!==false) {
+        if (!scene || !CW.supportsBatteryRing(scene)) throw Error(dir+" 无法使用独立电量环，请检查电量图层与部件选项。");
+        const b=CW.batteryRingBox(scene.width,scene.element("metric:battery").bounds,batteryStyle.scale);
+        if(b.x<0 || b.y<0 || b.x+b.size>scene.width || b.y+b.size>scene.height)
+          throw Error(dir+" 电量环超出画布，请移动或缩小电量图层。");
+        setKey("battery_icon_dir","battery");
+        setKey("battery_icon_pos","{"+b.x+","+b.y+"}");
+        per.batteryRing={...b,color:batteryStyle.batteryRing};
+      }
+
+
       if (per.newKeys && per.newKeys.length) {
         unexportable.push({ elementId: "(config)", kind: "config", feature: "新增键",
           why: "这些键在原 config.txt 中不存在，本导出器只能改值、不能插行：" + per.newKeys.join("、") });
@@ -715,6 +725,7 @@
         ? "已移除日期分隔符贴图，保留月份和日期数字。"
         : "日期分隔符是固定位置的贴图。如需去掉斜杠，请隐藏日期分隔符图层。");
     }
+    if (patched.some(p=>p.stats.batteryRing)) notes.push("电量环使用独立的 12 张状态图，包括充电、空电和 10% 至 100% 的十档电量。");
     var seenU = {};
     unexportable = unexportable.filter(function (u) {
       var k = u.elementId + "|" + u.feature;
@@ -876,6 +887,18 @@
         stats: p.stats, bytes: res.bytes.length, originalBytes: entry.bytes.length
       };
     });
+
+    // Update every native frame, never flatten the sample charge into the background.
+    for (const p of planSpec.patched) {
+      const ring=p.stats.batteryRing;
+      if (!ring) continue;
+      for (let i=0;i<12;i++) {
+        const path=p.dir+"/battery/"+String(i).padStart(2,"0")+".png";
+        if (!byName.has(path)) throw Error("缺少电量状态图 "+path);
+        const frame=CW.batteryRingFrame(ring.size,i,ring.color);
+        replacements.set(path,await pngBytesFromCanvas(frame));
+      }
+    }
 
     /* ---- root config: the same key edits, on its own bytes ------------- */
     var rootEdit = new Map();

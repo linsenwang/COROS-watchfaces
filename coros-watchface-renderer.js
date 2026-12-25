@@ -453,9 +453,56 @@
     return status ? status.group : null;
   }
 
-  /** Representative normal-charge state (ports batteryPreviewStateIndex). */
-  function batteryPreviewStateIndex(stateCount) {
+  // Standard COROS folder: 00 charging, 01 empty, 02..11 ten charge levels.
+  // Match the CorosLink preview convention. Thresholds on hardware may vary.
+  function batteryPreviewStateIndex(stateCount, values={}) {
+    if(stateCount===12){
+      if(values.batteryCharging===true)return 0;
+      const pct=Number(values.battery??82);
+      return 1+Math.floor(Math.min(100,Math.max(0,Number.isFinite(pct)?pct:82))/10);
+    }
     return Math.min(8, Math.max(0, stateCount - 1));
+  }
+
+  function supportsBatteryRing(scene){
+    const cfg=scene.config;
+    if(scene.pkg.info.o_template_id!=="260515" || scene.pkg.hasCompiledBin ||
+       !scene.element("metric:battery") || !cfg.has("battery_icon_pos") ||
+       !cfg.has("battery_icon_dir") || cfg.get("battery_icon_dir") ||
+       cfg.get("control_battery_icon_dir") || cfg.get("control_battery_level_font"))return false;
+    const folder=scene.spriteFolders.find(f=>f.folder==="battery" && f.kind==="state");
+    return folder?.files.length===12 && folder.files.every((f,i)=>
+      f.path===scene.dir+"/battery/"+String(i).padStart(2,"0")+".png");
+  }
+
+  function batteryRingBox(width,bounds,scale){
+    const size=Math.max(12,Math.round(width*.15*Math.min(4,scale||1)));
+    return {size,x:Math.round(bounds.x+(bounds.w-size)/2),y:Math.round(bounds.y+(bounds.h-size)/2)};
+  }
+
+  const ringFrames=new Map();
+  function batteryRingFrame(size,index,color){
+    const key=[size,index,color].join("|");
+    if(ringFrames.has(key))return ringFrames.get(key);
+    const cv=document.createElement("canvas");
+    cv.width=cv.height=size;
+    const ctx=cv.getContext("2d");
+    ctx.scale(size,size);
+    ctx.lineWidth=.073;
+    ctx.lineCap="round";
+    const arc=(start,end,ink)=>{
+      ctx.beginPath();ctx.arc(.5,.5,.45,start,end);ctx.strokeStyle=ink;ctx.stroke();
+    };
+    const top=-Math.PI/2, turn=Math.PI*2;
+    if(index===0){
+      arc(top+.32,top+turn-.32,color);
+      ctx.fillStyle=color;
+      ctx.fill(new Path2D("M.53 0H.46L.41 .12H.48L.46 .22L.59 .075H.51Z"));
+    }else{
+      arc(top,top+turn,"#51545C");
+      if(index>1)arc(top,top+turn*(index-1)/10,index<=2?"#FF504B":index===3?"#FFB22D":color);
+    }
+    return cacheGlyph(ringFrames,key,cv,64);
   }
 
   /* =========================================================================
@@ -1834,15 +1881,19 @@
       ].forEach(function (arc) {
         var raw = config.get(arc.arcKey);
         if (!raw) return;
-        var m = /^\{\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)/.exec(raw);
+        var m = /^\{\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)\s*,\s*(-?\d+)(?:\s*,\s*([01]))?\s*\}$/.exec(raw);
         if (!m) return;
         var spec = {
           cx: Number(m[1]), cy: Number(m[2]), rx: Number(m[3]), ry: Number(m[4]),
-          from: Number(m[5]), to: Number(m[6]), thickness: Number(m[7])
+          from: Number(m[5]), to: Number(m[6]), thickness: Number(m[7]), remainder:m[8]==="1"
         };
-        var color = (config.get(arc.colorKey) || "#ffffff").trim() || "#ffffff";
+        if(spec.rx<=0 || spec.ry<=0 || spec.thickness<=0)return;
+        var color = normaliseColorValue(config.get(arc.colorKey)) || "#ffffff";
+        const calories=arc.arcKey==="kcal_progress_arc";
         push({
           id: elementId(arc.id),
+          previewKey:calories?"calorieProgress":"exerciseProgress",
+          previewDefault:calories?76:54,
           label: arc.label,
           kind: "progressArc",
           spec: spec,
@@ -1859,12 +1910,20 @@
           draw: function (ctx, state) {
             var s = this.spec;
             var st = styleOf(state, this);
-            var amount = Math.max(0, Math.min(1, Number(state.values.progress == null ? 0.62 : state.values.progress)));
+            const values=state.values||{};
+            const pct=values[this.previewKey]??(values.progress==null?this.previewDefault:values.progress*100);
+            const amount=Math.max(0,Math.min(1,Number(pct)/100));
+            // WFArc uses degrees counter-clockwise from three o'clock.
+            // The eighth field selects the remaining part of the track.
+            const span=Math.max(-360,Math.min(360,s.to-s.from));
+            const pivot=s.from+span*amount;
+            const start=s.remainder?pivot:s.from, end=s.remainder?s.from+span:pivot;
+            if(start===end)return;
             ctx.save();
             ctx.strokeStyle = st.color || "#ffffff";
             ctx.lineWidth = s.thickness;
             ctx.beginPath();
-            ctx.ellipse(s.cx, s.cy, s.rx, s.ry, -Math.PI / 2, s.from, s.from + (s.to - s.from) * amount);
+            ctx.ellipse(s.cx,s.cy,s.rx,s.ry,0,-start*Math.PI/180,-end*Math.PI/180,span>0);
             ctx.stroke();
             ctx.restore();
           }
@@ -2121,13 +2180,14 @@
             rectKeys: [],
             fontKey: null,
             visibleKey: "battery_icon_dir",
-            colorKeys: ["battery_icon_dir"],
+            colorKeys: [],
             movable: true,
             resizable: false,
             valueSource: { kind: "metric", metric: "battery" },
             style: {},
-            draw: function (ctx) {
-              var f = this.stateFolder.files[this.stateIndex == null ? this.defaultState : this.stateIndex];
+            draw: function (ctx,state) {
+              var index=this.stateIndex ?? opts.spriteState ?? batteryPreviewStateIndex(this.stateFolder.files.length,state.values);
+              var f = this.stateFolder.files[index];
               var image = f ? images.get(f.path) : null;
               if (!image) image = this.image;
               ctx.drawImage(image, this.bounds.x, this.bounds.y, this.bounds.w, this.bounds.h);
@@ -2555,8 +2615,10 @@
             resizable: false,
             valueSource: { kind: "complication", id: selected.id, part: "icon" },
             style: {},
-            draw: function (ctx) {
-              ctx.drawImage(this.image, this.bounds.x, this.bounds.y, this.bounds.w, this.bounds.h);
+            draw: function (ctx,state) {
+              const folder=this.stateFolder;
+              const frame=folder?.files[opts.spriteState??batteryPreviewStateIndex(folder.files.length,state.values)];
+              ctx.drawImage((frame && img(frame.path)) || this.image, this.bounds.x, this.bounds.y, this.bounds.w, this.bounds.h);
             }
           });
         }
@@ -2564,6 +2626,7 @@
 
       function controlBatteryFolder() {
         var name = normalizeAssetPath(config.get("control_battery_icon_dir") || "");
+        if(!name && config.has("control_battery_icon_dir"))return null;
         if (name) {
           var hit = resolution.spriteFolders.filter(function (f) {
             return f.kind === "state" && f.folder === name;
@@ -3253,6 +3316,7 @@
     readZipIndex: readZipIndex,
     crc32: crc32,
     renderTextCell: renderTextCell,
+    supportsBatteryRing, batteryRingBox, batteryRingFrame, batteryPreviewStateIndex,
     dialFontNames: Object.keys(dialFonts),
     tabularSarasa: tabularSarasa,
     customCellSize: customCellSize,

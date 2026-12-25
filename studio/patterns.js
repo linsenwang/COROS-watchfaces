@@ -1,6 +1,13 @@
 // Geometry stays in dial coordinates. Both colour modes work offline, including
 // in the export painter, with no pre-rasterised thumbnails in the project.
 window.DialPatterns = (() => {
+  // The background contains only unfilled tracks. Both active sweeps
+  // are separate WFArc records, rendered by the watch.
+  function activityRings(width){
+    return [["kcal",.460,"0xff3355"],["exercise",.402,"0xaaff00"]].map(([key,r,color])=>({
+      key,color,radius:Math.round(width*r),stroke:Math.max(1,Math.round(width*.044))
+    }));
+  }
   const names = {
     eclipse:"日蚀", ridge:"叠山", wave:"潮汐", orbit:"轨道", facets:"斜切", contour:"等高线",
     meteor:"流星", dunes:"沙丘", dots:"点阵", aurora:"极光", globe:"经纬", fan:"折扇",
@@ -9,7 +16,7 @@ window.DialPatterns = (() => {
   const valid = c => /^#[0-9a-f]{6}$/i.test(c);
   function options(bg) {
     return {
-      pattern: Object.hasOwn(names,bg.pattern) ? bg.pattern : "eclipse",
+      pattern: bg.pattern==="activity"||Object.hasOwn(names,bg.pattern) ? bg.pattern : "eclipse",
       tones: bg.tones===2 ? 2 : 1,
       ink: valid(bg.ink) ? bg.ink : "#E33128",
       accent: valid(bg.accent) ? bg.accent : "#FF932D"
@@ -19,6 +26,15 @@ window.DialPatterns = (() => {
     const {pattern,tones,ink,accent} = options(bg);
     const end = tones===2 ? accent : ink;
     ctx.save();
+    if(pattern==="activity"){
+      ctx.fillStyle="#000000";ctx.fillRect(0,0,w,h);
+      for(const {key,radius,stroke} of activityRings(w)){
+        ctx.strokeStyle=key==="kcal"?ink:end;ctx.lineWidth=stroke;
+        ctx.beginPath();ctx.arc(w/2,h/2,radius,0,2*Math.PI);ctx.stroke();
+      }
+      ctx.restore();
+      return true;
+    }
     ctx.scale(w/1000,h/1000);
     const gradient = (g, stops) => {
       stops.forEach(([p,c])=>g.addColorStop(p,c));
@@ -244,5 +260,5 @@ window.DialPatterns = (() => {
     ctx.drawImage(cache.get(key),0,0,w,h);
     return true;
   }
-  return {names,options,draw,thumbnail};
+  return {names,options,draw,thumbnail,activityRings};
 })();

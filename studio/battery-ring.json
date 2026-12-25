@@ -1,0 +1,6 @@
+{
+  "layers": [{"target":"metric:battery", "style":{"batteryRing":"#ADFF44"}}],
+  "values": {"battery":"84","heartRate":"96","calories":"748"},
+  "preview":"calories",
+  "time":{"hour":20,"minute":15,"month":12,"day":25,"weekdayIndex":4}
+}

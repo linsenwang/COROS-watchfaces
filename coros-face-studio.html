@@ -354,8 +354,8 @@ var CN_NAME = {
   "analog:time_second_icon":"秒针",
   "analog:time_center_polygon_icon1":"中心圆点 1",
   "analog:time_center_polygon_icon2":"中心圆点 2",
-  "progressArc:kcalProgressArc":"卡路里进度弧",
-  "progressArc:exerciseProgressArc":"锻炼进度弧"
+  kcalProgressArc:"活动消耗环",
+  exerciseProgressArc:"锻炼时间环"
 };
 var CN_SLOT = { high:"十位", low:"个位" };
 var CN_METRIC = {
@@ -489,7 +489,7 @@ function selectedEls(){
  *   fontFamily / scale / fontWeight / fontStyle -> 烘进字形贴图（需要字体文件夹）
  * 旋转、不透明度、字距没有对应键，界面不再提供、也不再影响预览。
  * 判断口径只有一处：元素身上有哪些键（posKeys / rectKeys / colorKeys / font）。 */
-var STYLE_FIELDS = ["color", "fontFamily", "scale", "fontWeight", "fontStyle"];
+var STYLE_FIELDS = ["color", "fontFamily", "scale", "fontWeight", "fontStyle", "batteryRing"];
 /**
  * 一个元素真正**独占**的颜色键：存在，且没有被别的元素借用。
  * 例如日期分隔符没有自己的 *_font_color 键，只能借用月份/日期的键 —— 写进去会连日期数字
@@ -837,6 +837,11 @@ function paintSceneInto(ctx, scene, state){
     // 整串（时/分四字 + 中间冒号）在放大时要一起重排，和 scene.draw 一致。
     var gshift = state.glyphGroups ? CW.glyphGroupShift(el, state.glyphGroups, state.styleOverrides) : null;
     if (gshift && (gshift.x || gshift.y)) ctx.translate(gshift.x, gshift.y);
+    // 电量环独立成图，避免数字精灵的离屏染色裁掉外圈。
+    if(el.id==="metric:battery" && st.batteryRing && CW.supportsBatteryRing(scene)){
+      const box=CW.batteryRingBox(scene.width,el.bounds,st.scale);
+      ctx.drawImage(CW.batteryRingFrame(box.size,CW.batteryPreviewStateIndex(12,state.values),st.batteryRing),box.x,box.y);
+    }
     if (st.color && !st.fontFamily && el.kind !== "progressArc" && el.kind !== "background") {
       drawTinted(ctx, el, state, st.color);
     } else {
@@ -1562,8 +1567,22 @@ function syncProps(){
   wrap.appendChild(s1);
 
   /* ---- 样式：只出现能落进 config 的项（颜色有 *_font_color 键；字体/字号/字重/斜体靠烘字形） ---- */
+  if(els.length===1 && el.id==="metric:battery" && (st.batteryRing || CW.supportsBatteryRing(S.scene))){
+    wrap.appendChild(batteryRingPanel(st));
+  }
   var s2 = ce("div","sect"); s2.appendChild(ce("h3",null,"样式"));
   var anyStyle = false;
+  if(el.kind==="progressArc"){
+    const row=ce("div","slider"),r=ce("input"),out=ce("span");
+    r.type="range";r.min=0;r.max=100;r.step=1;
+    r.value=S.values[el.previewKey]??el.previewDefault;
+    r.setAttribute("aria-label",labelCN(el)+"预览");
+    out.textContent=r.value+"%";
+    r.oninput=()=>{S.values[el.previewKey]=+r.value;out.textContent=r.value+"%";drawFace();};
+    row.append(ce("label",null,"进度"),r,out);
+    s2.append(row,ce("p","hint","仅模拟每日目标进度。整圈显示及手表端更新尚待实机验证。"));
+    anyStyle=true;
+  }
   if (c.color.ok){ s2.appendChild(colorField(st, c)); anyStyle = true; }
   if (c.font.ok){
     s2.appendChild(fontField(st)); anyStyle = true;
@@ -1694,6 +1713,30 @@ function chk(label, value, onChange){
   i.addEventListener("change", function(){ onChange(i.checked); });
   l.appendChild(i); l.appendChild(ce("span",null,label));
   return l;
+}
+function batteryRingPanel(st){
+  const panel=ce("div","sect");
+  panel.id="batteryRingPanel";
+  const change=color=>{pushUndo();setStyle("metric:battery",{batteryRing:color});render();};
+  panel.append(chk("动态电量环",!!st.batteryRing,on=>change(on?"#ADFF44":null)));
+  if(!st.batteryRing)return panel;
+  const row=ce("div","field"),color=ce("input"),level=ce("input"),value=ce("span");
+  color.type="color";color.value=st.batteryRing;color.title="电量环颜色";
+  color.setAttribute("aria-label",color.title);
+  color.onchange=()=>change(color.value);
+  level.type="range";level.min=0;level.max=100;level.value=S.values.battery??82;
+  level.setAttribute("aria-label","预览电量");
+  value.textContent=level.value+"%";
+  level.oninput=()=>{
+    value.textContent=level.value+"%";
+    S.values.battery=level.value;drawFace();buildMetricRow();
+  };
+  row.append(color,level,value);
+  const charge=chk("预览充电状态",S.values.batteryCharging===true,on=>{
+    S.values.batteryCharging=on;drawFace();
+  });
+  panel.append(row,charge,ce("p","hint","环随电量数字移动和缩放。预览按 10% 分档，低电量自动变色。手表端切换规则待验证。"));
+  return panel;
 }
 function colorField(st, cap){
   var d = ce("div","field");
@@ -2523,6 +2566,12 @@ function hitElementAt(fx, fy, opts){
     // 锁定的元素仍然可以被点选（否则无法解锁或改样式），只是不能拖动
     if(el.kind==="background"||(!isVisible(el) && !S.showHidden)) return;
     var b = PR[el.id] || el.bounds;
+    if(el.kind==="progressArc"){
+      const s=el.spec;
+      const dr=Math.abs(Math.hypot((fx-s.cx)/s.rx,(fy-s.cy)/s.ry)-1)*Math.min(s.rx,s.ry);
+      if(dr<=s.thickness/2+2/S.zoom)cand.push({el,idx,area:dr});
+      return;
+    }
     if (b.w <= 0 || b.h <= 0) return;
     if (fx >= b.x && fx <= b.x+b.w && fy >= b.y && fy <= b.y+b.h) cand.push({el:el, idx:idx, area:b.w*b.h});
   });
@@ -3065,6 +3114,7 @@ function sanitizeStyleOverrides(overrides){
     var dst = {};
     Object.keys(src).forEach(function(k){
       if (STYLE_FIELDS.indexOf(k) < 0) { dropped.push(id + "·" + k); return; }
+      if(k==="batteryRing" && (id!=="metric:battery" || !/^#[0-9a-f]{6}$/i.test(src[k]))){dropped.push(id+"·"+k);return;}
       if (src[k] == null) return;
       dst[k] = src[k];
     });
@@ -4080,7 +4130,8 @@ function colorHint(el){
   if (el.kind === "dateSeparator"){
     return "颜色：日期分隔符没有自己的颜色键 —— 无法导出（它会借用月份/日期的键，不能乱写）。";
   }
-  if (el.kind === "background" || el.kind === "progressArc"){
+  if(el.kind==="progressArc")return "弧形颜色写入 "+present.join("、")+"。";
+  if (el.kind === "background"){
     return "颜色：该元素是贴图/弧形，config.txt 里没有文字颜色键 —— 无法导出。";
   }
   if (!present.length){
@@ -4776,6 +4827,7 @@ function slotPatch(scene, ids, anchor, font){
   return patch;
 }
 async function setSlotOptions(ids, preview){
+  if(ids.includes("battery") && S.styleOverrides["metric:battery"]?.batteryRing)throw Error("请先关闭左上电量环，两个电量图标共用同一组状态图。");
   if(!Array.isArray(ids)||ids.some(id=>!slotTypes.some(c=>c.id===id)))throw Error("部件名称无效");
   if(!ids.length || !ids.includes(preview))throw Error("至少保留一个预览部件");
   const patches=[];
@@ -4839,6 +4891,9 @@ const lowerDownLayout={
 };
 const dials=[
   {id:"stripe",name:"赤纹",bg:{mode:"pattern",pattern:"facets",tones:1,ink:"#E33128",accent:"#FF932D"},...lowerDownLayout},
+  {id:"activity",name:"活力双环",bg:{mode:"pattern",pattern:"activity",tones:2,ink:"#65142A",accent:"#3C570B"},
+    digits:[[.253,.5],[.413,.5],[.587,.5],[.747,.5]],scale:2.28,font:CW.tabularSarasa,weight:700,
+    top:.255,date:.745,smallScale:1.22,smallWeight:800,metricGap:1.25,calendarGap:.7},
   {id:"red",name:"赤夜",bg:{mode:"gradient",from:"#050001",to:"#920000",angle:180},...lowerDownLayout},
   {id:"paper",name:"白昼",bg:{mode:"color",color:"#F4F1E8"},
     digits:[[.216,.5],[.398,.5],[.602,.5],[.784,.5]],scale:2.22,font:"Helvetica Neue",weight:600,
@@ -4889,6 +4944,13 @@ async function buildDial(pkg,r,d){
     styles[id]={fontFamily:d.smallFont||"Sarasa Mono SC",fontWeight:d.smallWeight||700,scale,color:d.small};
     if(d.italic&&d.smallFont===d.font)styles[id].fontStyle="italic";
     if(d.dateColor&&!id.includes(":"))styles[id].color=d.dateColor;
+  }
+  if(d.id==="activity"){
+    for(const {key,radius,stroke,color} of DialPatterns.activityRings(w)){
+      patch[key+"_progress_arc"]="{"+[w/2,w/2,radius,radius,90,-270,stroke,0].join(",")+"}";
+      patch[key+"_progress_arc_color"]=color;
+    }
+    styles["metric:battery"].batteryRing="#33DDFF";
   }
   CW.setConfigValues(sc,patch);
   return {geometry,styles,text:sc.configText};
@@ -4952,6 +5014,7 @@ async function makeDialCard(d,inline){
     b.dataset.group=window.InspiredDials.includes(d)?"inspired":"classic";
   }
   b.append(cv,ce("strong",null,d.name));
+  if(d.id==="activity")b.append(ce("small",null,"实验款 · 待实机验证"));
   b.setAttribute("aria-pressed",d.id===S.dialId);
   b.onclick=async()=>{
     if(!S.sample&&!confirm("切换到内置款式将关闭当前工程。请先保存需要保留的修改。继续吗？"))return;
@@ -5191,9 +5254,10 @@ function syncPatterns(bg){
   }
   $("#patternSettings").hidden=!enabled;
   if(!enabled)return;
-  $("#bgCaption").textContent=DialPatterns.names[opts.pattern]+(opts.tones===2?" · 双色":" · 单色");
+  const name=DialPatterns.names[opts.pattern]||dials.find(d=>d.bg.pattern===opts.pattern)?.name||"表盘图案";
+  $("#bgCaption").textContent=name+(opts.tones===2?" · 双色":" · 单色");
   const card=$("#bgPreview");
-  card.style.backgroundImage=tiles.querySelector('[aria-pressed="true"]').style.backgroundImage;
+  card.style.backgroundImage=tiles.querySelector('[aria-pressed="true"]')?.style.backgroundImage||'url("'+DialPatterns.thumbnail(opts)+'")';
   for(const b of $("#toneModes").children)b.setAttribute("aria-pressed",+b.dataset.tones===opts.tones);
   $("#color-accent").hidden=opts.tones!==2;
   for(const k of ["ink","accent"]){

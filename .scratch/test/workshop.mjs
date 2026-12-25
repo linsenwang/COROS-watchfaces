@@ -56,7 +56,8 @@ try{
  }
  writeFileSync(out+'metrics.json',JSON.stringify(data,null,2));
  await page.click('#btnDials');await page.waitForSelector('#gallery[open]');
- assert.equal(await page.$$eval('.dialTile:not([hidden])',els=>els.length),7);
+ assert.equal(await page.$$eval('.dialTile:not([hidden])',els=>els.length),8);
+ assert(await page.$('.dialTile[data-dial="activity"]:not([hidden])'));
  await (await page.$('#gallery')).screenshot({path:out+'gallery.png'});
  await page.click('#dialGroups [data-group="inspired"]');
  assert.deepEqual(await page.$$eval('.dialTile:not([hidden])',els=>els.map(b=>b.dataset.dial)),['duo','ember','dash','serif','press','chisel','mist','candy','mosaic']);

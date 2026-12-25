@@ -11,6 +11,7 @@
 ```sh
 node face.mjs
 node face.mjs --preset stripe --edit studio/spacing.json --out 赤纹方案 --export
+node face.mjs --preset activity --edit studio/activity.json --out 活力双环方案 --export
 node face.mjs --preset red --edit studio/spacing.json --out 赤夜方案 --export
 node face.mjs --preset lunar --out 星轨方案 --export
 node face.mjs --project '赤夜方案/design.faceproject.json'
@@ -22,7 +23,9 @@ node face.mjs --source 'LOWER DOWN-1e23bb3a.zip' --out 'Link 导入-01'
 
 ## 内置款式
 
---preset 可选 stripe 赤纹、red 赤夜、paper 白昼、solar 落日、offset 错位、volt 青锋、lunar 星轨，和输入文件二选一。
+--preset 可选 stripe 赤纹、activity 活力双环、red 赤夜、paper 白昼、solar 落日、offset 错位、volt 青锋、lunar 星轨，和输入文件二选一。
+
+活力双环的 kcalProgressArc 和 exerciseProgressArc 分别用 style.color 调整活动消耗和锻炼时间的进度颜色。背景 activity 的 ink、accent 只控制两条底轨。values.calorieProgress 和 values.exerciseProgress 为 0 到 100 的预览百分比，不写入手表目标。固定电量层 metric:battery 的 style.batteryRing 用十六进制颜色开启，null 关闭，示例见 studio/battery-ring.json。电量环使用模板的 12 帧电量图标，预览充电时设置 values.batteryCharging 为 true。
 
 双行款可选 duo 双行霓彩、ember 霓虹勾线、dash 电光冲刺、serif 墨蓝鎏金、press 双色套印、chisel 极地切角、mist 雾紫、candy 莓果胶囊、mosaic 琉璃拼片。
 

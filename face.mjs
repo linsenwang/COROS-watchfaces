@@ -67,7 +67,7 @@ try{
       check(["none","color","gradient","pattern"].includes(b.mode),"Unsupported background");
       if(b.mode==="color")color(b.color);
       if(b.mode==="pattern"){
-        check(Object.hasOwn(DialPatterns.names,b.pattern),"Invalid pattern");
+        check(b.pattern==="activity"||Object.hasOwn(DialPatterns.names,b.pattern),"Invalid pattern");
         check([1,2].includes(b.tones),"Use 1 or 2 tones");
         color(b.ink);if(b.tones===2||b.accent!=null)color(b.accent);
       }
@@ -92,10 +92,17 @@ try{
         a.spaceTimeDigits(op.spacing);
       }
       if(op.style){
-        fields(op.style,["fontFamily","fontWeight","fontStyle","scale","color"]);
+        fields(op.style,["fontFamily","fontWeight","fontStyle","scale","color","batteryRing"]);
+        if("batteryRing" in op.style){
+          check(op.target==="metric:battery","batteryRing requires the fixed battery layer");
+          if(op.style.batteryRing!=null){
+            color(op.style.batteryRing);
+            check(CW.supportsBatteryRing(s.scene),"No independent 12-frame battery folder");
+          }
+        }
         if(op.style.color!=null)color(op.style.color);
         if(op.style.scale!=null)check(Number.isFinite(op.style.scale)&&op.style.scale>=.2&&op.style.scale<=4,"Invalid scale");
-        for(const k of Object.keys(op.style))check(ids.every(id=>a.caps(s.scene.element(id))[k.startsWith("font")?"font":k].ok),"Unsupported "+k+" for "+op.target);
+        for(const k of Object.keys(op.style))if(k!=="batteryRing")check(ids.every(id=>a.caps(s.scene.element(id))[k.startsWith("font")?"font":k].ok),"Unsupported "+k+" for "+op.target);
         a.styleAll(op.style);
       }
       if(op.dx!=null||op.dy!=null||op.center){
