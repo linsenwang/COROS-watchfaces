@@ -4975,6 +4975,11 @@ const collections={
   nike:nikePrimary.flatMap(d=>[d,...nikeDials.filter(v=>v!==d&&v.family===d.family)]),
   pixel:DialSeries.items("pixel"),nothing:DialSeries.items("nothing"),inspired:window.InspiredDials
 };
+// Keep both sizes directly selectable. On a narrow panel each pair fits one
+// row. The wider panel aligns the three small variants below the large ones.
+const nikePairs=["nikeGlobe","nikeHybridCoral","nikeCompact"].flatMap(id=>
+  nikeDials.filter(d=>d.id===id||d.id===id+"Small"));
+const nikeInline=[...new Set([...nikePairs,...nikePrimary,...collections.nike])];
 function groupOf(d){
   return Object.keys(collections).find(key=>collections[key].includes(d))||"classic";
 }
@@ -5180,7 +5185,8 @@ async function makeDialCard(d,inline){
   }
   const nike=nikeDials.includes(d);
   b.title=nike?"Nike "+d.family+" · "+d.name:d.name;
-  b.append(cv,ce("strong",null,d.name));
+  if(inline&&d.shortName)b.setAttribute("aria-label",d.name);
+  b.append(cv,ce("strong",null,inline&&d.shortName||d.name));
   if(d.id==="activity")b.append(ce("small",null,"实验款 · 待实机验证"));
   if(!inline&&nike)b.append(ce("small",null,"Nike "+d.family));
   b.setAttribute("aria-pressed",d.id===S.dialId);
@@ -5196,9 +5202,7 @@ async function activateDial(d,inline){
 const cardsReady=new Map();
 function prepareCards(key){
   if(!cardsReady.has(key)){
-    // Keep the six originals within easy reach, then show every alternative
-    // as its own selectable thumbnail. Nothing is nested behind a family.
-    const group=key==="nike"?[...nikePrimary,...collections.nike.filter(d=>!nikePrimary.includes(d))]:collections[key];
+    const group=key==="nike"?nikeInline:collections[key];
     const task=Promise.all(group.map(d=>makeDialCard(d,true))).then(tiles=>{
       if(cardsReady.get(key)!==task)return;
       $("#"+key+"Cards").replaceChildren(...tiles);

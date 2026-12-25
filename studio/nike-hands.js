@@ -25,9 +25,16 @@ window.NikeHands=(()=>{
       small:volt,dateColor:volt},
     {...base,id:"nikeAnalogQuarter",name:"四点指针",bg:bg("nikeAnalogQuarter","#FF4466",white)},
     {...base,id:"nikeAnalogEven",name:"偶数指针",bg:bg("nikeAnalogEven","#67DEFF",white)},
-    {...compact,id:"nikeCompact",name:"紧凑数字",hands:false,bg:bg("nikeCompact","#D4DADC",orange),
+    {...compact,id:"nikeCompact",name:"紧凑数字 · 大字",shortName:"紧凑 · 大字",hands:false,bg:bg("nikeCompact","#D4DADC",orange),
       font:face,weight:700,scale:3.12,hour:black,minute:black,
       digits:[[.46,.322],[.714,.322],[.46,.678],[.714,.678]]},
+    {...base,id:"nikeCompactSmall",name:"紧凑数字 · 小字",shortName:"紧凑 · 小字",family:"Compact",hands:false,
+      bg:bg("nikeCompactSmall","#D4DADC",orange),smallScale:1.34,top:.816,
+      centers:{weekday:[.184,.322],month:[.114,.414],day:[.228,.414],
+        battery:[.374,.816],slot:[.649,.816]},
+      symbols:{battery:[250,816,62,"accent"],slot:[496,816,62,"accent"]},
+      font:face,weight:700,scale:1.79,hour:black,minute:black,
+      digits:[[.511,.312],[.662,.312],[.586,.512],[.737,.512]]},
     {...compact,id:"nikeCompactAnalog",name:"紧凑指针",hands:compactHands,
       bg:bg("nikeCompactAnalog",volt,white),small:volt},
     {...compact,id:"nikeCompactWind",name:"紧凑风衣",hands:compactHands,
@@ -94,13 +101,13 @@ window.NikeHands=(()=>{
     }
     mark(ctx,500,step?374:319,step?160:219,accent);
   }
-  function ticks(ctx,x,y,r,color){
+  function ticks(ctx,x,y,r,color,majorLength=19,minorLength=11){
     ctx.save();
     ctx.translate(x,y);ctx.fillStyle=color;
     for(let i=0;i<60;i++){
       const major=i%5===0;
       const width=major?9:5;
-      ctx.fillRect(-width/2,-r,width,major?19:11);
+      ctx.fillRect(-width/2,-r,width,major?majorLength:minorLength);
       ctx.rotate(Math.PI/30);
     }
     ctx.restore();
@@ -116,6 +123,12 @@ window.NikeHands=(()=>{
       clear(ctx);
       disc(ctx,1015,500,779,ink);
       mark(ctx,583,89,176,accent);
+    },
+    nikeCompactSmall(ctx,{ink,accent}){
+      clear(ctx);
+      disc(ctx,618,411,303,ink);
+      ticks(ctx,618,411,291,black,30,17);
+      mark(ctx,437,461,113,accent);
     },
     nikeCompactAnalog(ctx,{ink,accent}){
       clear(ctx);

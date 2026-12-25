@@ -1,4 +1,4 @@
-// Four static round-screen treatments. The firmware draws every changing
+// Static round-screen treatments. The firmware draws every changing
 // number and both Windrunner hands. Only the dial artwork is painted here.
 window.NikeHybrid=(()=>{
   // The globe's square counters, clipped corners and sweeping zero divider
@@ -19,12 +19,16 @@ window.NikeHybrid=(()=>{
     path.addPath(new Path2D(outline),new DOMMatrix([.775,0,-.18,1,180,0]));
     return path;
   });
-  const fonts={"工坊经纬":{paths:globeDigits,x:.875,y:.63,filled:true,italicWeek:true}};
+  const globeFace={paths:globeDigits,x:.875,y:.63,filled:true,italicWeek:true};
+  const fonts={
+    "工坊经纬":globeFace,
+    "工坊经纬 · 小字":{...globeFace,x:.98,internal:true}
+  };
 
   const rad=Math.PI/180;
   // Orthographic projection with an open pole. Stop at the horizon so the
   // reverse grid does not turn into moiré on the 240-pixel memory LCD.
-  function globeGrid(){
+  function globeGrid(radius,meridians,parallels,pole){
     const grid=new Path2D(), tilt=62*rad, roll=24*rad;
     const st=Math.sin(tilt),ct=Math.cos(tilt),sr=Math.sin(roll),cr=Math.cos(roll);
     function circle(latitude,longitude,span,steps,parallel){
@@ -35,24 +39,24 @@ window.NikeHybrid=(()=>{
         const h=Math.sin(lat),r=Math.cos(lat),u=r*Math.cos(lon),v=r*Math.sin(lon);
         if(h*ct-v*st<.06){drawing=false;continue;}
         const y=h*st+v*ct;
-        const x1=500+360*(cr*u+sr*y), y1=500+360*(sr*u-cr*y);
+        const x1=500+radius*(cr*u+sr*y), y1=500+radius*(sr*u-cr*y);
         if(drawing)grid.lineTo(x1,y1);else grid.moveTo(x1,y1);
         drawing=true;
       }
     }
-    for(let i=0;i<30;i++)circle(-84*rad,12*i*rad,168*rad,168,false);
-    for(let i=-7;i<=7;i++)circle(i*11.25*rad,0,2*Math.PI,288,true);
+    for(let i=0;i<meridians;i++)circle(-pole*rad,360/meridians*i*rad,2*pole*rad,2*pole,false);
+    for(let i=1-parallels;i<parallels;i++)circle(i*(90/parallels)*rad,0,2*Math.PI,288,true);
     return grid;
   }
-  let mesh;
+  let mesh,smallMesh;
   // Rasterise thin lines as solid one-colour pixels at watch resolutions.
   // Otherwise the black threshold can turn a faint stroke into a dotted line.
-  function drawMesh(ctx,ink){
+  function drawMesh(ctx,ink,grid){
     const {width,height}=ctx.canvas;
     const native=width<=280;
     ctx.strokeStyle=native?"#FFFFFF":ink;
     ctx.lineWidth=4.25;
-    ctx.stroke(mesh??=globeGrid());
+    ctx.stroke(grid);
     if(!native)return;
     const frame=ctx.getImageData(0,0,width,height),p=frame.data;
     const rgb=parseInt(ink.slice(1),16);
@@ -71,8 +75,13 @@ window.NikeHybrid=(()=>{
   const patterns={
     nikeGlobe(ctx,{ink,accent}){
       base(ctx);
-      drawMesh(ctx,ink);
+      drawMesh(ctx,ink,mesh??=globeGrid(360,30,8,84));
       window.DialPatterns.drawMark(ctx,476,895,118,accent);
+    },
+    nikeGlobeSmall(ctx,{ink,accent}){
+      base(ctx);
+      drawMesh(ctx,ink,smallMesh??=globeGrid(373,36,10,81));
+      window.DialPatterns.drawMark(ctx,500,804,163,accent);
     },
     nikeHybrid(ctx,{ink,accent}){
       base(ctx,ink);
@@ -82,6 +91,11 @@ window.NikeHybrid=(()=>{
       base(ctx);
       disk(ctx,483,ink);
       window.DialPatterns.drawMark(ctx,146,500,155,accent);
+    },
+    nikeHybridCoralSmall(ctx,{ink,accent}){
+      base(ctx);
+      disk(ctx,375,ink);
+      window.DialPatterns.drawMark(ctx,228,500,124,accent);
     },
     nikeWindrunner(ctx,{ink,accent}){
       base(ctx);
@@ -101,7 +115,7 @@ window.NikeHybrid=(()=>{
   };
   function scheme(pattern,a,b){
     const black="#000000",white="#FFFFFF";
-    if(pattern==="nikeGlobe"){
+    if(pattern==="nikeGlobe"||pattern==="nikeGlobeSmall"){
       // Keep the grid below the white time and use discrete channel steps
       // so recolouring does not reintroduce intermediate shades on the LCD.
       const line="#"+b.slice(1).match(/../g).map(c=>{
@@ -112,6 +126,7 @@ window.NikeHybrid=(()=>{
     }
     if(pattern==="nikeHybrid")return {ink:black,accent:b,hour:a,minute:a,small:b,dateColor:b};
     if(pattern==="nikeHybridCoral")return {ink:b,accent:white,hour:black,minute:black,small:black,dateColor:black};
+    if(pattern==="nikeHybridCoralSmall")return {ink:b,accent:black,hour:black,minute:black,small:a,dateColor:a};
     if(pattern==="nikeWindrunner")return {ink:a,accent:black,hour:white,minute:white,small:b,dateColor:b};
     return null;
   }
@@ -130,10 +145,18 @@ window.NikeHybrid=(()=>{
     symbols:{battery:[280,104,57,"small"],slot:[491,104,55,"small"]}};
   const dials=[
     {
-      ...data,...fullSize,id:"nikeGlobe",name:"经纬地球",family:"Globe",bg:{mode:"pattern",pattern:"nikeGlobe",tones:2,ink:"#005555",accent:"#FF5555"},
+      ...data,...fullSize,id:"nikeGlobe",name:"经纬地球 · 大字",shortName:"地球 · 大字",family:"Globe",
+      bg:{mode:"pattern",pattern:"nikeGlobe",tones:2,ink:"#005555",accent:"#FF5555"},
       digits:[[.394,.322],[.668,.322],[.332,.678],[.606,.678]],calendarGap:3.04,smallScale:1.18,
       font:"工坊经纬",weight:700,scale:3.12,hour:"#FFFFFF",minute:"#FFFFFF",
       smallFont:"工坊经纬",small:"#FF5555",dateColor:"#FF5555"
+    },
+    {
+      ...data,id:"nikeGlobeSmall",name:"经纬地球 · 小字",shortName:"地球 · 小字",family:"Globe",
+      bg:{mode:"pattern",pattern:"nikeGlobeSmall",tones:2,ink:"#55AAAA",accent:"#FF5555"},
+      digits:[[.404,.362],[.633,.362],[.367,.626],[.596,.626]],
+      font:"工坊经纬 · 小字",weight:700,scale:2.32,hour:"#FFFFFF",minute:"#FFFFFF",
+      smallFont:"工坊经纬 · 小字",small:"#FF5555",dateColor:"#FF5555"
     },
     {
       ...data,id:"nikeHybrid",name:"混合数字",bg:{mode:"pattern",pattern:"nikeHybrid",tones:2,ink:"#060708",accent:"#FF5500"},
@@ -141,9 +164,17 @@ window.NikeHybrid=(()=>{
       small:"#FF5500",dateColor:"#FF5500"
     },
     {
-      ...data,...fullSize,id:"nikeHybridCoral",name:"珊瑚圆面",bg:{mode:"pattern",pattern:"nikeHybridCoral",tones:2,ink:"#FF55AA",accent:"#FFFFFF"},
+      ...data,...fullSize,id:"nikeHybridCoral",name:"珊瑚圆面 · 大字",shortName:"珊瑚 · 大字",
+      bg:{mode:"pattern",pattern:"nikeHybridCoral",tones:2,ink:"#FF55AA",accent:"#FFFFFF"},
       digits:stack,font:"工坊疾速",weight:700,scale:3.12,hour:"#550000",minute:"#550000",
       small:"#550000",dateColor:"#550000"
+    },
+    {
+      ...data,id:"nikeHybridCoralSmall",name:"珊瑚圆面 · 小字",shortName:"珊瑚 · 小字",
+      bg:{mode:"pattern",pattern:"nikeHybridCoralSmall",tones:2,ink:"#FF55AA",accent:"#FFFFFF"},
+      digits:[[.405,.355],[.615,.355],[.405,.645],[.615,.645]],
+      font:"工坊疾速",weight:700,scale:2.51,hour:"#550000",minute:"#550000",
+      small:"#FF55AA",dateColor:"#FF55AA"
     },
     {
       ...data,id:"nikeWindrunner",name:"风行指针",bg:{mode:"pattern",pattern:"nikeWindrunner",tones:2,ink:"#FFFFFF",accent:"#FF5500"},

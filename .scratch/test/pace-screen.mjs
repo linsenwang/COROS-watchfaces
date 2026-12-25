@@ -19,8 +19,10 @@ try{
  assert.deepEqual(await state(),[240,"stripe",true,32,"off","off",true]);
  await p.waitForSelector("#nikeCards [data-preset]");
  const cards=await p.$$eval("#nikeCards [data-preset]",nodes=>nodes.filter(n=>n.offsetWidth).map(n=>n.dataset.preset));
- assert.equal(cards.length,17);assert.equal(new Set(cards).size,17);
- assert(cards.includes("nikeHybridCoral")&&cards.includes("nikeGlobe"));
+ assert.equal(cards.length,20);assert.equal(new Set(cards).size,20);
+ const sizes={nikeGlobe:60,nikeHybridCoral:64,nikeCompact:46};
+ const pairs=Object.keys(sizes).flatMap(id=>[id,id+"Small"]);
+ assert.deepEqual(cards.slice(0,6),pairs);
  await p.screenshot({path:out+"initial.png"});
  const saveRows=()=>p.evaluate(()=>JSON.stringify(CorosFaceStudio.state.configByTree));
  const original=await saveRows();
@@ -41,7 +43,7 @@ try{
  assert.equal(await saveRows(),original);
  console.log("PACE 3 and text-only default, on/off, charging, undo and redo passed.");
  const load=id=>p.evaluate(id=>CorosFaceStudio.loadPreset(id),id);
- for(const id of ["nikeHybridCoral","nikeGlobe","nikeCompact","nikeHybrid"]){
+ for(const id of [...pairs,"nikeHybrid"]){
    const selector='#nikeCards [data-preset="'+id+'"]';
    await p.$eval(selector,el=>el.scrollIntoView({block:"center"}));
    await p.click(selector);
@@ -59,10 +61,23 @@ try{
      });
    });
    assert.equal(heights.length,4);
-   assert(heights.every(h=>Math.abs(80-h)<=2),id+" "+heights);
+   const small=id.endsWith("Small");
+   const target=small?sizes[id.slice(0,-5)]:80;
+   assert(heights.every(h=>Math.abs(target-h)<=2),id+" "+heights);
+   if(id!=="nikeHybrid"){
+     const label=await p.$eval(selector,b=>b.getAttribute("aria-label"));
+     assert(label.endsWith(small?"小字":"大字"));
+     assert.equal(await p.$eval("#sampleTag",el=>el.textContent),label);
+   }
    await p.screenshot({path:out+id+".png"});
  }
- console.log("All 17 Nike thumbnails are selectable directly. The four large numeric layouts have 80 px digits.");
+ await p.click("#browseDials");
+ await p.waitForSelector("#gallery[open] #dialCards[data-group=nike]");
+ assert.deepEqual(await p.$$eval('#dialCards [data-group="nike"]',els=>els.filter(e=>!e.hidden).map(e=>e.dataset.dial).sort()),[...cards].sort());
+ await p.click('#dialCards [data-dial="nikeGlobeSmall"]');
+ await p.waitForFunction(()=>CorosFaceStudio.state.dialId==="nikeGlobeSmall"&&!document.querySelector("#loader.on"));
+ assert.equal(await p.$eval('#nikeCards [aria-pressed="true"]',b=>b.dataset.preset),"nikeGlobeSmall");
+ console.log("All 20 Nike thumbnails are directly selectable. Large digits are 80 px and the small layouts retain 60, 64 and 46 px.");
  const corner=()=>p.evaluate(()=>{
    const a=CorosFaceStudio,s=a.state;
    const cv=a.renderTreeToCanvas(s.scene,{backdrop:true,visibility:s.visibility,styleOverrides:s.styleOverrides});
@@ -109,7 +124,7 @@ try{
    }
    return counts;
  });
- assert.deepEqual(counts,{text:36,icons:16,nike:17,pixel:10,nothing:9});
+ assert.deepEqual(counts,{text:38,icons:17,nike:20,pixel:10,nothing:9});
  console.log("No animated progress arcs. Each preset can switch icons and restore all four sizes.",counts);
  await load("pixelList");
  await p.waitForSelector("#pixelCards button",{visible:true});
@@ -144,6 +159,22 @@ try{
    return tested;
  });
  assert.equal(result,28);
+ // The selected type size is independent of the screen resolution. A later
+ // switch to a larger watch must not replace the stored layout or its grid.
+ await p.evaluate(async ids=>{
+   const a=CorosFaceStudio,s=a.state;
+   for(const id of ids){
+     await a.loadPreset(id);
+     await a.switchTree(s.pkg.resolutions.find(r=>r.width===280).dir);
+     const view=()=>a.renderTreeToCanvas(s.scene,{backdrop:true,time:s.time,values:s.values,
+       styleOverrides:s.styleOverrides,visibility:s.visibility}).toDataURL();
+     const before=view();
+     const project=new File([JSON.stringify(a.portableProject())],id+".faceproject.json");
+     if(!await a.loadProjectFile(project)||s.dialId!==id||s.scene.width!==280||s.bg.pattern!==id||view()!==before)
+       throw Error(id+" layout changed on 280 px project reload");
+   }
+ },pairs);
+ console.log("Both sizes of Globe, Coral and Compact survive save and reload at 280 px.");
  assert.deepEqual(errors,[]);
  console.log("Saved project, custom theme and 7 linked icons in all four sizes passed.");
 }finally{await b.close()}
