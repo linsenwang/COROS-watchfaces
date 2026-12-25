@@ -4723,7 +4723,7 @@ async function prepareUpload(verified){
 async function runExport(download){
   var ctx = S.exportCtx; if (!ctx || ctx.busy) return;
   ctx.busy = true; renderExportDialog();
-  showLoader("正在写 ZIP 并校验…");
+  showLoader("正在生成字形、背景和表盘 ZIP…");
   try {
     var input = ctx.input;
     var t1 = performance.now();
@@ -4743,6 +4743,7 @@ async function runExport(download){
     }
     // 校验（同一个 painter，导出侧不带任何预览覆盖）
     var t2 = performance.now();
+    showLoader("正在回读 ZIP，校验各尺寸的表盘…");
     input.backgroundWrites = (out.report && out.report.background) || [];
     ctx.verify = await CX.verify(input, out.bytes, { paint: exportPainter });
     console.log("[导出] 一致性校验完成  " + Math.round(performance.now()-t2) + "ms");

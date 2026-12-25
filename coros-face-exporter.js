@@ -77,7 +77,7 @@
     if (typeof CompressionStream !== "function") return Promise.resolve(null);
     try {
       var cs = new CompressionStream("deflate-raw");
-      return new Response(new Blob([bytes]).stream().pipeThrough(cs))
+      return new Response(new Response(bytes).body.pipeThrough(cs))
         .arrayBuffer()
         .then(function (buf) { return new Uint8Array(buf); })
         .catch(function () { return null; });
@@ -766,11 +766,58 @@
    * Font baking
    * ====================================================================*/
 
+  // Canvas encoders favour speed over size. Recompress the filtered scanlines
+  // of large, newly rendered PNGs only. Preserve every pixel and metadata chunk.
+  async function compactArtwork(png) {
+    if (png.length < 192*1024 || typeof CompressionStream !== "function") return png;
+    const view = new DataView(png.buffer,png.byteOffset,png.byteLength);
+    let first = 8;
+    const idat = 0x49444154;
+    while (first+12 <= png.length && view.getUint32(first+4)!==idat)
+      first += 12+view.getUint32(first);
+    let end = first;
+    const parts = [];
+    while (end+12 <= png.length && view.getUint32(end+4)===idat) {
+      const size = view.getUint32(end);
+      parts.push(png.subarray(end+8,end+8+size));
+      end += 12+size;
+    }
+    if (!parts.length || end>png.length) return png;
+    try {
+      const stream = new Blob(parts).stream()
+        .pipeThrough(new DecompressionStream("deflate"))
+        .pipeThrough(new CompressionStream("deflate"));
+      const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
+      const next = first+12+compressed.length;
+      if (next>=end) return png;
+      const result = new Uint8Array(next+png.length-end);
+      const header = new DataView(result.buffer);
+      result.set(png.subarray(0,first));
+      header.setUint32(first,compressed.length);
+      header.setUint32(first+4,idat);
+      result.set(compressed,first+8);
+      header.setUint32(next-4,crc32(result.subarray(first+4,next-4)));
+      result.set(png.subarray(end),next);
+      return result;
+    } catch { return png; }
+  }
+
   function pngBytesFromCanvas(canvas) {
+    // Chromium schedules toBlob at idle time. Hundreds of tiny glyphs would
+    // otherwise wait hundreds of frames. Keep large artwork asynchronous.
+    if (canvas.width * canvas.height <= 256 * 256) {
+      const url = canvas.toDataURL("image/png");
+      if (!url.startsWith("data:image/png;base64,")) throw Error("无法编码表盘图标");
+      const base64 = url.slice(22);
+      if (Uint8Array.fromBase64) return Uint8Array.fromBase64(base64);
+      const raw = atob(base64), bytes = new Uint8Array(raw.length);
+      for (let i=0; i<bytes.length; i++) bytes[i] = raw.charCodeAt(i);
+      return bytes;
+    }
     return new Promise(function (resolve, reject) {
       canvas.toBlob(function (blob) {
         if (!blob) { reject(new Error("canvas.toBlob 失败")); return; }
-        blob.arrayBuffer().then(function (b) { resolve(new Uint8Array(b)); });
+        blob.arrayBuffer().then(b=>compactArtwork(new Uint8Array(b))).then(resolve,reject);
       }, "image/png");
     });
   }
@@ -874,6 +921,9 @@
     var byName = new Map();
     index.entries.forEach(function (e) { byName.set(e.name, e); });
     var replacements = new Map();
+    // The same immutable glyph canvas can be used for hours and minutes,
+    // month and day, or multiple data fields. Only encode it once per build.
+    const glyphPNGs = new WeakMap();
     var report = { trees: {}, baked: [], replaced: [], background: [], rootConfigPatched: false, rootConfigSkipped: false };
 
     /* ---- config edits -------------------------------------------------- */
@@ -997,7 +1047,11 @@
         else continue;                       // 没字体、没缩放：不重建贴图
         for (var g = 0; g < baked.length; g++) {
           var item = baked[g];
-          var png = await pngBytesFromCanvas(item.canvas);
+          var png = glyphPNGs.get(item.canvas);
+          if (!png) {
+            png = await pngBytesFromCanvas(item.canvas);
+            glyphPNGs.set(item.canvas, png);
+          }
           if (!png.length) continue;
           replacements.set(item.path, png);
           report.baked.push({ tree: dir, elementId: el.id, path: item.path, text: item.text,
@@ -1083,6 +1137,7 @@
 
     /* ---- assemble ------------------------------------------------------ */
     var entries = [];
+    const compressed = new WeakMap();
     for (var i = 0; i < index.entries.length; i++) {
       var src = index.entries[i];
       var replacement = replacements.get(src.name);
@@ -1096,7 +1151,11 @@
         });
         continue;
       }
-      var deflated = src.method === 8 ? await deflateRaw(replacement) : null;
+      var deflated = null;
+      if (src.method === 8) {
+        if (!compressed.has(replacement)) compressed.set(replacement,await deflateRaw(replacement));
+        deflated = compressed.get(replacement);
+      }
       var useDeflate = deflated != null;
       entries.push({
         rawName: src.rawName, rawNameCentral: src.rawNameCentral,

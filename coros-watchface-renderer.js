@@ -127,9 +127,9 @@
       return Promise.reject(new Error("DecompressionStream is unavailable in this browser."));
     }
     var ds = new DecompressionStream("deflate-raw");
-    // Blob.stream() gives an Uint8Array source whose buffer we do not own, so
-    // copy first: `payload` is a view into the archive ArrayBuffer.
-    var stream = new Blob([payload.slice()]).stream().pipeThrough(ds);
+    // Response copies only the view's bytes. Avoid allocating and reading
+    // a separate Blob for each of the template's small PNG entries.
+    var stream = new Response(payload).body.pipeThrough(ds);
     return new Response(stream).arrayBuffer().then(function (buf) {
       return new Uint8Array(buf);
     });

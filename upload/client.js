@@ -13,6 +13,7 @@
       });
     }catch{throw Error(action==="publish"?"连接中断，请在 COROS 确认表盘是否已保存。":"本地服务已断开，请用启动器重新打开工坊。");}
     const result=await response.json();
+    if(response.status===403)throw Error("本机服务已重启或会话失效，请先保存工程，再刷新页面。");
     if(!response.ok)throw Error(result.error||"请求失败，请重新打开工坊。");
     return result;
   }
@@ -104,7 +105,20 @@
         password:names.password.value,replaceSession:conflict,language:names.language.value,backgroundImageId:names.backgroundImageId.valueAsNumber
       });
       fields.disabled=submit.disabled=close.disabled=true;
-      status(retryLink?"正在创建分享链接…":"正在登录、上传并创建分享链接…");
+      const labels={login:"正在登录 COROS",upload:"正在上传 "+(bytes.byteLength/1048576).toFixed(2)+" MB，等待 COROS 确认",share:"表盘已保存，正在创建分享链接"};
+      const began=performance.now();
+      status(labels[retryLink?"share":"login"]+"…");
+      // Poll the local ticket only. Never retry the cloud upload on a delay.
+      let pending=false;
+      let timer=setInterval(async()=>{
+        if(pending)return;
+        pending=true;
+        try{
+          const {phase}=await post("progress",{ticket:job.ticket});
+          if(timer&&labels[phase])status(labels[phase]+"… 已等待 "+Math.floor((performance.now()-began)/1000)+" 秒");
+        }catch{/* The original publish request reports the final outcome. */}
+        finally{pending=false;}
+      },1000);
       try{
         const result=await post(retryLink?"share":"publish",payload);
         if(result.conflict){
@@ -140,6 +154,7 @@
         if(!retryLink)submit.textContent="登录并上传";
         status(e.message,true);
       }finally{
+        clearInterval(timer);timer=null;
         delete payload.password;
         fields.disabled=submit.disabled=close.disabled=false;
       }

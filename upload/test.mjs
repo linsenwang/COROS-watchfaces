@@ -1,5 +1,6 @@
 // All upstream requests terminate at fakeCoros. No real accounts, login, or upload.
 import assert from "node:assert/strict";
+import {createServer} from "node:http";
 import {readFileSync} from "node:fs";
 import {createRequire} from "node:module";
 import {start} from "./server.mjs";
@@ -10,6 +11,7 @@ assert.throws(()=>inspect(bytes.subarray(0,500)));
 const broken=Buffer.from(bytes); broken[163]^=255;
 assert.throws(()=>inspect(broken));
 const calls=[];
+let uploadGate;
 async function fakeCoros(address,options){
   const url=new URL(address);
   assert.equal(url.origin,"https://apicn.coros.com");
@@ -24,6 +26,7 @@ async function fakeCoros(address,options){
   assert.equal(url.searchParams.get("accessToken"),"mock-token");
   assert.match(headers.YFHeader,/"userId":478814257230741704/);
   if(url.pathname==="/coros/watchFaceTemplateUserCustom/saveOrUpdateV2"){
+    if(uploadGate)await uploadGate.promise;
     assert(body instanceof FormData);
     const metadata=JSON.parse(body.get("jsonParameter"));
     assert.equal(metadata.srcWatchFaceTemplateId,260515);
@@ -38,8 +41,17 @@ async function fakeCoros(address,options){
   const link=calls.filter(p=>p===url.pathname).length===1?"https://faq.coros.com.invalid":"https://faq.coros.com/mock-link";
   return Response.json({result:"0000",data:{url:link}});
 }
-const {origin,server}=await start({send:fakeCoros,html:process.argv.slice(2).find(a=>!a.startsWith("--"))});
+const html=process.argv.slice(2).find(a=>!a.startsWith("--"));
+const other=createServer((req,res)=>res.writeHead(204).end());
+await new Promise(ok=>other.listen(0,"127.0.0.1",ok));
 try{
+  await assert.rejects(start({port:other.address().port,reuse:true,html}),/端口.*占用/);
+}finally{other.close();}
+const {origin,server}=await start({port:0,send:fakeCoros,html});
+try{
+  const port=server.address().port;
+  assert.deepEqual(await start({port,reuse:true,html}),{origin,reused:true});
+  await assert.rejects(start({port,html}),{code:"EADDRINUSE"});
   const page=await (await fetch(origin)).text();
   const token=page.match(/name="workshop-session" content="([^"]+)"/)[1];
   assert.equal((await fetch(origin+"/upload/server.mjs")).status,404);
@@ -57,6 +69,8 @@ try{
     return JSON.parse(result);
   };
   assert((await post("publish",{...settings,region:"evil.invalid"})).error);
+  assert((await post("progress",{ticket:"invalid"})).error);
+  assert.deepEqual(await post("progress",{ticket}),{phase:null});
   assert((await post("publish",{...settings,model:"W336"})).error);
   assert.equal(calls.length,0);
   assert((await post("publish",settings)).conflict);
@@ -83,8 +97,10 @@ try{
       await pg.goto(origin);
       await pg.evaluate(()=>window.CorosFaceStudio.ready);
       assert(await pg.evaluate(()=>window.CorosUpload?.available()));
+      const began=performance.now();
       await pg.click("#btnUpload");
       await pg.waitForSelector("#corosUpload form",{timeout:60000});
+      console.log("Local ZIP preparation and verification:",Math.round(performance.now()-began),"ms",await pg.$eval("#upMeta",el=>el.textContent));
       assert.equal(calls.length,0);
       await pg.click("#corosUpload .tool");
       await pg.waitForSelector("#corosUpload",{hidden:true});
@@ -97,7 +113,12 @@ try{
       const submit="#corosUpload .primary";
       await pg.click(submit);
       await pg.waitForFunction(()=>document.querySelector("#corosUpload .primary").textContent.includes("继续"));
-      await pg.click(submit);
+      uploadGate=Promise.withResolvers();
+      try{
+        await pg.click(submit);
+        await pg.waitForFunction(()=>document.querySelector("#corosUpload [role=status]").textContent.includes("等待 COROS 确认"),{timeout:6000});
+        assert.equal(calls.length,3);
+      }finally{uploadGate.resolve();}
       await pg.waitForFunction(()=>document.querySelector("#corosUpload .primary").textContent.includes("重试"));
       await pg.click(submit);
       await pg.waitForSelector("#corosUpload img");

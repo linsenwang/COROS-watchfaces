@@ -1,5 +1,5 @@
 import {createServer} from "node:http";
-import {randomBytes} from "node:crypto";
+import {createHash,randomBytes} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {resolve} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -8,6 +8,7 @@ import {inspect,limit,publish,share,WorkshopError} from "./coros.mjs";
 
 const random=()=>randomBytes(24).toString("base64url");
 const ttl=10*60*1000;
+const defaultPort=17890;
 function ensure(value,message="请关闭上传窗口后重新打开。"){
   if(!value)throw new WorkshopError(message);
 }
@@ -22,8 +23,9 @@ async function body(req,zip){
   return zip?data:JSON.parse(data.toString());
 }
 
-export async function start({html,send=fetch}={}){
+export async function start({html,send=fetch,port=defaultPort,reuse=false}={}){
   if(!JSON.rawJSON)throw Error("请安装 Node.js 22.15 或更新版本。");
+  ensure(Number.isInteger(port)&&port>=0&&port<=65535,"端口无效。");
   const token=random();
   const source=readFileSync(html||new URL("../coros-face-studio.html",import.meta.url),"utf8");
   const assets=new Map();
@@ -33,6 +35,12 @@ export async function start({html,send=fetch}={}){
       assets.set("/"+path,readFileSync(new URL("../"+path,import.meta.url)));
     }
   }
+  // Identify the same build when the launcher is opened twice. Never send
+  // the editor token, an archive or credentials in the availability probe.
+  const hash=createHash("sha256").update(source);
+  for(const [path,bytes] of assets)hash.update(path).update(bytes);
+  for(const path of ["server.mjs","coros.mjs","qrcode.mjs"])hash.update(readFileSync(new URL(path,import.meta.url)));
+  const build=hash.digest("hex");
   let active=null,busy=false,origin;
   function clear(){
     if(active)clearTimeout(active.timer);
@@ -59,6 +67,10 @@ export async function start({html,send=fetch}={}){
     const nonce=random();
     res.setHeader("Content-Security-Policy",`default-src 'none'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' data: blob:; font-src 'self' data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
     if("http://"+req.headers.host!==origin)return reply(403,"{}");
+    if(req.method==="HEAD"&&req.url==="/workshop"){
+      res.setHeader("X-Coros-Workshop",build);
+      return reply(204);
+    }
     if(req.method==="GET"){
       if(req.url==="/"){
         const page=source.replace("<head>",`<head><meta name="workshop-session" content="${token}">`)
@@ -72,9 +84,13 @@ export async function start({html,send=fetch}={}){
       return reply(404,"{}");
     }
     if(req.method!=="POST"||req.headers.origin!==origin||req.headers["x-workshop-session"]!==token||
-       !["prepare","publish","share","release"].some(path=>req.url==="/upload/"+path))return reply(403,"{}");
+       !["prepare","publish","share","release","progress"].some(path=>req.url==="/upload/"+path))return reply(403,"{}");
     const zip=req.url==="/upload/prepare";
     const data=await body(req,zip);
+    if(req.url==="/upload/progress"){
+      ensure(active&&active.ticket===data.ticket);
+      return json({phase:busy?active.phase:null});
+    }
     ensure(!busy,"已有上传正在进行，请等待完成。");
     if(zip)return json(prepare(data));
     ensure(active&&active.ticket===data.ticket,"本次上传已失效，请重新打开上传窗口。");
@@ -101,16 +117,29 @@ export async function start({html,send=fetch}={}){
     });
   });
   server.on("close",clear);
-  await new Promise((ok,reject)=>server.once("error",reject).listen(0,"127.0.0.1",ok));
+  try{
+    await new Promise((ok,reject)=>server.once("error",reject).listen(port,"127.0.0.1",ok));
+  }catch(e){
+    if(e.code!=="EADDRINUSE"||!reuse)throw e;
+    origin="http://127.0.0.1:"+port;
+    const probe=await fetch(origin+"/workshop",{method:"HEAD",redirect:"error",signal:AbortSignal.timeout(1500)}).catch(()=>null);
+    if(probe?.status===204&&probe.headers.get("x-coros-workshop")===build)return {origin,reused:true};
+    throw new WorkshopError("端口 "+port+" 已被其他程序或旧版工坊占用。请关闭旧服务，或用 --port=17891 指定其他端口。");
+  }
   origin="http://127.0.0.1:"+server.address().port;
   return {origin,server};
 }
 
-if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  const args=process.argv.slice(2);
-  const {origin}=await start({html:args.find(a=>!a.startsWith("--"))});
-  console.log("COROS 表盘工坊已启动。请保留此终端窗口，退出时按 Ctrl+C。\n"+origin);
+async function launch(args){
+  const opt=args.find(a=>a.startsWith("--port="));
+  const port=opt?Number(opt.slice(7)):defaultPort;
+  ensure(Number.isInteger(port)&&port>=1&&port<=65535,"请用 --port=17890 指定 1 至 65535 的端口。");
+  const {origin,reused}=await start({html:args.find(a=>!a.startsWith("--")),port,reuse:true});
+  console.log((reused?"工坊已在运行，沿用原来的本机地址。":"COROS 表盘工坊已启动。请保留此终端窗口，退出时按 Ctrl+C。")+"\n"+origin);
   if(!args.includes("--no-open")&&process.platform==="darwin"){
     spawn("/usr/bin/open",[origin],{stdio:"ignore"}).on("error",()=>console.log("请手动打开上面的本机地址。"));
   }
+}
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+  launch(process.argv.slice(2)).catch(e=>{console.error(e.message);process.exitCode=1;});
 }

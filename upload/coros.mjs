@@ -130,6 +130,7 @@ export async function publish(job,input,send=fetch){
   const session={send,host:hosts[region],installId:job.installId??=randomBytes(16).toString("hex")};
   const digest=createHash("md5").update(password,"utf8").digest("hex");
   const replace=job.conflict===true&&input.replaceSession===true;
+  job.phase="login";
   const login=await request(session,"/user/login",{account:field(account.trim()),accountType:2,appKey,
     checkStatus:replace?0:1,clientType:1,hasHrCalibrated:0,kbValidity:0,pwd:field(digest),region:regionHint(),skipValidation:false},!replace);
   if(!login){job.conflict=true;return {conflict:true};}
@@ -144,6 +145,7 @@ export async function publish(job,input,send=fetch){
     maxWatchFaceVersion:job.meta.version,releaseType:1,saveOrUpdate:1,version:2}));
   form.append("saveOrUpdate","1");
   form.append("watchFaceTemplateUserCustomZipFile",new Blob([job.bytes],{type:"application/zip"}),"watchFaceTemplateUserCustomZipFile.dat");
+  job.phase="upload";
   const saved=await request(session,"/watchFaceTemplateUserCustom/saveOrUpdateV2",form);
   job.bytes=null; // Server acknowledged save. Never resubmit the archive to retry a link.
   const id=saved.watchFaceTemplateId??saved.watchFaceTemplateUserCustom?.watchFaceTemplateId;
@@ -153,6 +155,7 @@ export async function publish(job,input,send=fetch){
 }
 export async function share(job){
   const {session,info}=job.saved;
+  job.phase="share";
   const data=await request(session,"/watchface/share/createLink",{type:2,watchFaceTemplateUserCustom:info});
   const url=URL.parse(data.url);
   check(url?.origin==="https://faq.coros.com"&&!url.username&&!url.password,"未收到有效的 COROS 官方分享链接。");
